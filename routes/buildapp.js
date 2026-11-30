@@ -85,31 +85,51 @@ module.exports = function (ctx) {
     return { ok: true, sdk }
   }
 
-  // 确保 keystore 存在（自签名）
-  function ensureKeystore(password, uploadedPath) {
+  function verifyKeystore(password, alias) {
+    return new Promise(resolve => {
+      if (!fs.existsSync(KEYSTORE)) return resolve(false)
+      const args = ['-list', '-v', '-keystore', KEYSTORE, '-storepass', password, '-keypass', password, '-alias', alias]
+      execFile('keytool', args, { timeout: 30000 }, err => resolve(!err))
+    })
+  }
+
+  // 确保 keystore 存在且密码/别名可用；旧证书与当前密码不匹配时自动备份并重建
+  function ensureKeystore(password, uploadedPath, alias, allowRegenerate) {
     return new Promise((resolve, reject) => {
-      // 用户上传了自有 keystore：直接复制到固定路径使用（密码由表单提供，不入库）
+      const generate = () => {
+        try { if (fs.existsSync(KEYSTORE)) fs.unlinkSync(KEYSTORE) } catch (_) {}
+        const args = ['-genkey', '-v', '-keystore', KEYSTORE, '-alias', alias,
+          '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
+          '-storepass', password, '-keypass', password,
+          '-dname', 'CN=Qianming, OU=Qianming, O=Qianming, L=CN, S=CN, C=CN']
+        execFile('keytool', args, (err) => {
+          if (err) {
+            const hint = (err.code === 'ENOENT')
+              ? '（未找到 keytool，请先安装 JDK 并配置 JAVA_HOME 后重试）'
+              : '（请确认已安装 JDK 且 JAVA_HOME 配置正确）'
+            return reject(new Error('生成 keystore 失败: ' + err.message + ' ' + hint))
+          }
+          resolve(KEYSTORE)
+        })
+      }
+      // 用户上传了自有 keystore：复制后先校验，密码不对直接报清晰错误，避免 gradle 跑几分钟才失败
       if (uploadedPath) {
         if (!fs.existsSync(uploadedPath)) return reject(new Error('上传的 keystore 文件不存在'))
         try { fs.copyFileSync(uploadedPath, KEYSTORE) } catch (e) { return reject(new Error('复制 keystore 失败：' + e.message)) }
-        log('使用上传的自有签名证书')
-        return resolve(KEYSTORE)
+        return verifyKeystore(password, alias).then(ok => {
+          if (!ok) return reject(new Error('上传的 keystore 密码或别名不正确，请检查后重试'))
+          resolve(KEYSTORE)
+        })
       }
-      if (fs.existsSync(KEYSTORE)) return resolve(KEYSTORE)
-      const args = ['-genkey', '-v', '-keystore', KEYSTORE, '-alias', 'qianming',
-        '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
-        '-storepass', password, '-keypass', password,
-        '-dname', 'CN=Qianming, OU=Qianming, O=Qianming, L=CN, S=CN, C=CN']
-      execFile('keytool', args, (err) => {
-        if (err) {
-          // 友好提示：常见于 JDK 未安装 / JAVA_HOME 未设置
-          const hint = (err.code === 'ENOENT')
-            ? '（未找到 keytool，请先安装 JDK 并配置 JAVA_HOME 后重试）'
-            : '（请确认已安装 JDK 且 JAVA_HOME 配置正确）'
-          return reject(new Error('生成 keystore 失败: ' + err.message + ' ' + hint))
-        }
-        resolve(KEYSTORE)
-      })
+      if (fs.existsSync(KEYSTORE)) {
+        return verifyKeystore(password, alias).then(ok => {
+          if (ok) return resolve(KEYSTORE)
+          if (!allowRegenerate) return reject(new Error('已有 keystore 与当前密码不匹配，请重新生成或上传证书'))
+          try { fs.copyFileSync(KEYSTORE, KEYSTORE + '.bak-' + Date.now()) } catch (_) {}
+          generate()
+        })
+      }
+      generate()
     })
   }
 
@@ -434,7 +454,7 @@ export default config;
     const keystoreKeyAlias = (req.body.keystoreKeyAlias || '').trim()
     const keystoreKeyPass = (req.body.keystoreKeyPass || '').trim()
     let useUploadedKeystore = false
-    let keyAlias = 'qianming'
+    let keyAlias = ctx.config.dbGet('BUILD_KEYSTORE_ALIAS') || 'qianming'
     if (uploadedKeystore) {
       if (!keystoreStorePass || !keystoreKeyAlias || !keystoreKeyPass) {
         building = false
@@ -579,7 +599,7 @@ export default config;
         } catch (e) { log('保存 app-icon.png 失败：' + e.message) }
 
         log('准备签名证书...')
-        await ensureKeystore(signStorePass, useUploadedKeystore ? uploadedKeystore.path : null)
+        await ensureKeystore(signStorePass, useUploadedKeystore ? uploadedKeystore.path : null, keyAlias, !useUploadedKeystore)
         // 自有 keystore 的密码由本次表单提供，不入库；自动生成的已在上文生成时入库
         log('keystore 就绪' + (useUploadedKeystore ? '（自有证书）' : '（自动生成）'))
         setProgress(45)
@@ -607,10 +627,10 @@ export default config;
           '--gradle-user-home=' + gradleHome,
           '-PVERSION_CODE=' + versionToCode(version),
           '-PVERSION_NAME=' + version,
-          '-Pandroid.injected.signing.store.file=' + KEYSTORE,
-          '-Pandroid.injected.signing.store.password=' + signStorePass,
-          '-Pandroid.injected.signing.key.alias=' + keyAlias,
-          '-Pandroid.injected.signing.key.password=' + signKeyPass
+          '-PKEYSTORE_FILE=' + KEYSTORE,
+          '-PKEYSTORE_PASSWORD=' + signStorePass,
+          '-PKEY_ALIAS=' + keyAlias,
+          '-PKEY_PASSWORD=' + signKeyPass
         ], path.join(APP_DIR, 'android'), log, 'gradle assembleRelease', 1500000)
         stopSmoothProgress()
         log('gradle 打包完成')
@@ -854,10 +874,10 @@ export default config;
   router.get('/api/admin/buildapp/keystore', authMiddleware, async (req, res) => {
     try {
       const pass = ctx.config.dbGet('BUILD_KEYSTORE_PASS') || 'Qm@2026!Sign#K3y'
-      if (!fs.existsSync(KEYSTORE)) {
-        await ensureKeystore(pass, null)
-        ctx.config.dbSet('BUILD_KEYSTORE_PASS', pass)
-      }
+      const alias = ctx.config.dbGet('BUILD_KEYSTORE_ALIAS') || 'qianming'
+      await ensureKeystore(pass, null, alias, true)
+      ctx.config.dbSet('BUILD_KEYSTORE_PASS', pass)
+      ctx.config.dbSet('BUILD_KEYSTORE_ALIAS', alias)
       if (!fs.existsSync(KEYSTORE)) return res.status(500).json({ success: false, message: '证书生成失败' })
       res.download(KEYSTORE, 'qianming.keystore')
     } catch (e) {

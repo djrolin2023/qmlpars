@@ -1,7 +1,16 @@
 {
-  "version": "1.1.34",
+  "version": "1.1.35",
   "updatedAt": "2026-11-30",
   "changelog": [
+    {
+      "version": "1.1.35",
+      "date": "2026-11-30",
+      "changes": [
+        "修复：APP 打包时旧 keystore 与新生成密码不匹配导致 packageRelease 失败的问题；现在签名证书会先校验，不匹配自动备份并重建",
+        "修复：上传自有 keystore 时提前校验密码与别名，避免 gradle 构建数分钟后才失败",
+        "修复：gradle 签名参数名与 build.gradle 不一致的问题，消除“未找到签名密钥”警告"
+      ]
+    },
     {
       "version": "1.1.34",
       "date": "2026-11-30",
