@@ -4,6 +4,14 @@ let selectedIds = new Set();
 
 function formatDate(s) {
   if (!s) return '';
+  // 带时区偏移的 ISO 字符串：按浏览器本地时区显示
+  if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)) {
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+  }
   // 已是标准格式 YYYY-MM-DD HH:MM:SS 直接返回
   if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(s)) return s.replace('T', ' ');
   // en-US 格式 8/21/2026, 1:29:59 PM -> 转换
@@ -65,7 +73,7 @@ async function loadLogs() {
           '<td>' + escapeHtml(r.plateNo || '—') + '</td>' +
           '<td>' + chan + '</td>' +
           '<td>' + res + '</td>' +
-          '<td>' + (r.confidence != null ? Math.round(r.confidence * 100) + '%' : '-') + '</td>' +
+          '<td>' + (r.confidence != null && Number.isFinite(Number(r.confidence)) ? Math.round(Number(r.confidence)) + '%' : '-') + '</td>' +
           '<td>' + img + '</td>' +
           '<td>' + (r.userName || r.username ? escapeHtml((r.username || '') + (r.username && r.userName ? '/' : '') + (r.userName || '')) : '<span class="muted">—</span>') + '</td>' +
           '<td>' + escapeHtml(formatDate(r.createdAt)) + '</td>' +

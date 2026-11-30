@@ -45,11 +45,16 @@ function renderRecent(rows) {
   box.innerHTML = rows.map(r => {
     const plate = escapeHtml(r.plateNo || '未知');
     const ts = r.createdAt ? fmtDateFull(r.createdAt) : '';
-    const conf = (r.confidence != null) ? Math.round(r.confidence * 100) + '%' : '';
-    const typeCls = r.source === 'exit' ? 'exit' : (r.source === 'entry' ? 'entry' : 'unknown');
-    const typeTxt = r.source === 'exit' ? '出口' : (r.source === 'entry' ? '入口' : '—');
-    const resultCls = r.result === 'internal' ? 'internal' : (r.result === 'external' ? 'external' : 'unknown');
-    const resultTxt = r.result === 'internal' ? '内部' : (r.result === 'external' ? '外部' : '未匹配');
+    const c = Number(r.confidence);
+    const conf = Number.isFinite(c) ? Math.round(c) + '%' : '';
+    const ch = r.channel || '';
+    const typeCls = ch === 'qmlpars_APP' || ch === 'mini' ? 'entry' : (ch === 'wechat' || ch === 'h5' || ch === 'web' ? 'exit' : 'unknown');
+    const typeTxt = ch === 'qmlpars_APP' || ch === 'mini' ? 'APP' : (ch === 'wechat' ? '微信浏览器' : (ch === 'h5' || ch === 'web' ? '手机浏览器' : '识别'));
+    const rv = r.result || '';
+    const hit = rv.includes('成功') || rv.includes('命中');
+    const miss = rv.includes('无车辆数据') || rv.includes('未命中');
+    const resultCls = hit ? 'internal' : (miss ? 'external' : 'unknown');
+    const resultTxt = hit ? '内部' : (miss ? '外部' : (rv.includes('失败') ? '失败' : '未知'));
     return `<div class="recent-row">
       <span class="r-plate">${plate}</span>
       <span class="r-type ${typeCls}">${typeTxt}</span>

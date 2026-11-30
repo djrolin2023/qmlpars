@@ -16,6 +16,19 @@ module.exports = function (ctx) {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
   }
 
+  // 数据库 createdAt 存的是服务器本地时间（无时区），返回前端时补上服务器时区偏移，
+  // 让浏览器按自身时区正确换算显示（如服务器 PST 04:47 -> 浏览器北京时间 12:47）
+  function withServerTz(v) {
+    if (!v) return v
+    const s = String(v)
+    if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)) return s
+    const off = -new Date().getTimezoneOffset()
+    const sign = off >= 0 ? '+' : '-'
+    const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')
+    const mm = String(Math.abs(off) % 60).padStart(2, '0')
+    return s.replace(' ', 'T') + sign + hh + ':' + mm
+  }
+
   // 从 User-Agent 粗略解析设备/平台类型，用于在线设备列表展示
   function parseDevice(ua) {
     if (!ua) return '未知设备'
@@ -188,6 +201,7 @@ module.exports = function (ctx) {
     const total = (countRow && countRow.total) || 0
     const offset = (page - 1) * pageSize
     const rows = db.prepare(`SELECT id, plateNo, source, channel, confidence, result, image, userId, userName, username, CAST(createdAt AS TEXT) AS createdAt FROM recognition_logs ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, pageSize, offset)
+      .map(r => Object.assign({}, r, { createdAt: withServerTz(r.createdAt) }))
     res.json({ success: true, data: rows, total, page, pageSize })
   })
 
@@ -295,9 +309,9 @@ module.exports = function (ctx) {
       const tempTotal = (db.prepare("SELECT COUNT(*) AS c FROM vehicles WHERE validUntil IS NOT NULL AND validUntil <> '' AND date(" + endExpr + ") >= date('now')").get().c) || 0
       const logTotal = (db.prepare('SELECT COUNT(*) AS c FROM recognition_logs').get().c) || 0
       const todayTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE date(createdAt) = date('now','localtime')").get().c) || 0
-      const internalTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE result LIKE '%命中%'").get().c) || 0
-      const externalTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE result LIKE '%未命中%'").get().c) || 0
-      const validTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE result LIKE '%命中%'").get().c) || 0
+      const internalTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE result LIKE '%成功%' OR result LIKE '%命中%'").get().c) || 0
+      const externalTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE result LIKE '%无车辆数据%' OR result LIKE '%未命中%'").get().c) || 0
+      const validTotal = internalTotal
       const appTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE channel IN ('qmlpars_APP','mini')").get().c) || 0
       const webTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE channel IN ('web','h5')").get().c) || 0
       const wechatTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE channel = 'wechat'").get().c) || 0
@@ -314,7 +328,7 @@ module.exports = function (ctx) {
       `).all()
       const trend = trendRows.map(r => ({ date: r.day.slice(5), count: r.c || 0 }))
       const recent = db.prepare('SELECT id, plateNo, source, channel, confidence, result, image, userId, userName, username, CAST(createdAt AS TEXT) AS createdAt FROM recognition_logs ORDER BY id DESC LIMIT 10').all()
-        .map(r => ({ plateNo: r.plateNo || '—', source: r.source, result: r.result, channel: r.channel, confidence: r.confidence, createdAt: r.createdAt }))
+        .map(r => ({ plateNo: r.plateNo || '—', source: r.source, result: r.result, channel: r.channel, confidence: r.confidence, createdAt: withServerTz(r.createdAt) }))
       res.json({
         success: true,
         data: {
