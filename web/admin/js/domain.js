@@ -121,7 +121,7 @@ async function loadDomainStatus() {
     document.getElementById('dm-renew').disabled = !d.certbotInstalled || d.certMode !== 'letsencrypt'
 
     const hint = document.getElementById('dm-status-hint')
-    let text = '本面板用于管理站点访问域名、HTTPS 证书与续期。域名修改会同步 nginx 配置和系统 BASE_URL；证书支持 Let’s Encrypt 自动申请或上传自有证书，操作前自动备份，nginx 校验通过后才生效。系统地址（BASE_URL）用于 APP、分享链接等对外访问地址，优先取当前访问地址。'
+    let text = '本面板用于管理站点访问域名、HTTPS 证书与续期。域名修改会同步 nginx 配置和系统 BASE_URL；证书支持 Let’s Encrypt 自动申请或上传自有证书，操作前自动备份，nginx 校验通过后才生效。系统地址（BASE_URL）用于 APP、分享链接等对外访问地址，显示已保存的值，不随当前访问地址变化。'
     if (!d.nginxInstalled) text += ' 当前未检测到 nginx，域名修改不可用。'
     else if (!d.certbotInstalled) text += ' certbot 未安装，可点击状态区的「未安装（点击安装）」自动安装，或直接使用自定义证书。'
     hint.textContent = text

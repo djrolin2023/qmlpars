@@ -303,7 +303,7 @@ server {
         data: {
           domain: domains.primary,
           domains: domains.list,
-          baseUrl: config.baseUrl(req),
+          baseUrl: config.dbGet('BASE_URL', '') || readEnv().BASE_URL || '',
           scheme: currentScheme(),
           port: getPort(),
           nginxConf: NGINX_CONF,
