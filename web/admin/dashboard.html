@@ -60,7 +60,7 @@
       </div>
 
       <div class="chart-box" style="margin-top:16px">
-        <div class="mod-head"><span class="mod-title">最近识别记录</span><a class="mod-more" href="/admin/recognitions">查看全部 ›</a></div>
+        <div class="mod-head"><span class="mod-title">最近识别记录</span><a class="mod-more" href="/admin/logs.html" data-go="logs.html">查看全部 ›</a></div>
         <div class="recent" id="recent"></div>
       </div>
     </div>
@@ -77,6 +77,14 @@
       initDashboard();
       bindCategoryCards();
       initSysInfo();
+      document.querySelectorAll('.mod-more[data-go]').forEach(a => {
+        a.addEventListener('click', e => {
+          try {
+            const link = window.parent.document.querySelector('#menu a[data-page="' + a.dataset.go + '"]')
+            if (link) { e.preventDefault(); link.click() }
+          } catch (_) { /* 独立打开时走普通链接 */ }
+        })
+      });
       document.getElementById('category-close').addEventListener('click', closeCategoryModal);
       document.getElementById('category-cancel').addEventListener('click', closeCategoryModal);
       document.getElementById('category-modal').addEventListener('click', (e) => {
