@@ -1,7 +1,16 @@
 {
-  "version": "1.1.28",
-  "updatedAt": "2026-08-28",
+  "version": "1.1.29",
+  "updatedAt": "2026-11-30",
   "changelog": [
+    {
+      "version": "1.1.29",
+      "date": "2026-11-30",
+      "changes": [
+        "新增：系统设置内「域名证书」面板，支持多域名修改（逗号分隔）、Let’s Encrypt 证书申请/续期、自定义证书上传；修改前自动备份 nginx 配置，校验通过后才生效，失败自动回滚",
+        "新增：certbot 未安装时可从面板一键安装（支持 apt/dnf/yum/apk），并显示证书到期时间与自动续期状态",
+        "修复：qm 默认安装目录回退路径与交接文档同步为 /volume1/web/qmlpars；修正 .gitignore 行尾注释导致 web/backup/ 规则失效的问题"
+      ]
+    },
     {
       "version": "1.1.28",
       "date": "2026-08-28",
