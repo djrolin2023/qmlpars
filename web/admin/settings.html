@@ -158,6 +158,16 @@
     .dm-box { background:#1D2733; border:1px solid var(--border); border-radius:12px; padding:16px; margin-top:14px; }
     .dm-box h3 { margin:0 0 10px; font-size:14px; }
     .dm-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+    .dm-box .form-row { margin-bottom:0; }
+    .dm-box .form-row label { font-size:13px; color:#aab4c4; margin-bottom:7px; }
+    .dm-box input[type=text], .dm-box input[type=email], .dm-box select {
+      background:rgba(11,17,24,.7); border:1px solid rgba(120,200,255,.22); border-radius:9px;
+      padding:9px 11px; color:#e2e8f0; font-size:13.5px; width:100%; outline:none;
+      transition:border-color .15s, box-shadow .15s;
+    }
+    .dm-box input[type=text]:focus, .dm-box input[type=email]:focus, .dm-box select:focus {
+      border-color:rgba(24,144,255,.55); box-shadow:0 0 0 3px rgba(24,144,255,.1);
+    }
     .dm-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px; }
     .dm-hint { color:var(--muted); font-size:12px; line-height:1.7; margin-top:10px; }
     .dm-inline { display:flex; align-items:center; gap:8px; font-size:13px; }

@@ -233,7 +233,7 @@ function dmPanelHtml() {
     <div class="dm-box">
       <h3>修改域名</h3>
       <div class="dm-row">
-        <div><label>域名或 IP（多个用逗号分隔）</label><input type="text" id="dm-domain" placeholder="example.com, www.example.com"></div>
+        <div class="form-row"><label>域名或 IP（多个用逗号分隔）</label><input type="text" id="dm-domain" placeholder="example.com, www.example.com"></div>
       </div>
       <div class="dm-actions"><button class="btn primary" id="dm-save">保存域名</button></div>
       <div class="dm-hint">第一个域名作为主域名写入 BASE_URL，其余域名写入 nginx 的 server_name。只改域名时不会重新申请证书。</div>
@@ -242,12 +242,12 @@ function dmPanelHtml() {
     <div class="dm-box">
       <h3>申请 / 切换证书</h3>
       <div class="dm-row">
-        <div><label>证书方式</label><select id="dm-mode">
+        <div class="form-row"><label>证书方式</label><select id="dm-mode">
           <option value="letsencrypt">Let’s Encrypt（certbot 自动申请）</option>
           <option value="custom">自定义证书（使用下方上传的证书）</option>
           <option value="none">不启用 HTTPS</option>
         </select></div>
-        <div><label>通知邮箱（Let’s Encrypt 用，留空自动生成）</label><input type="email" id="dm-email" placeholder="admin@example.com"></div>
+        <div class="form-row"><label>通知邮箱（Let’s Encrypt 用，留空自动生成）</label><input type="email" id="dm-email" placeholder="admin@example.com"></div>
       </div>
       <div class="dm-actions">
         <label class="dm-inline"><input type="checkbox" id="dm-https" style="width:auto"> 启用 HTTPS</label>
@@ -259,8 +259,8 @@ function dmPanelHtml() {
     <div class="dm-box">
       <h3>上传自定义证书</h3>
       <div class="dm-row">
-        <div><label>证书文件（fullchain.pem）</label><input type="file" id="dm-cert" class="dm-file" accept=".pem,.crt,.cer"></div>
-        <div><label>私钥文件（privkey.pem）</label><input type="file" id="dm-key" class="dm-file" accept=".pem,.key"></div>
+        <div class="form-row"><label>证书文件（fullchain.pem）</label><input type="file" id="dm-cert" class="dm-file" accept=".pem,.crt,.cer"></div>
+        <div class="form-row"><label>私钥文件（privkey.pem）</label><input type="file" id="dm-key" class="dm-file" accept=".pem,.key"></div>
       </div>
       <div class="dm-actions"><button class="btn primary" id="dm-upload">上传并启用</button></div>
       <div class="dm-hint">写入 <code>/etc/ssl/qmlpars/</code>，私钥权限 600。上传前会校验证书与私钥是否匹配。</div>
