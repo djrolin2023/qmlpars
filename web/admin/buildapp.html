@@ -242,7 +242,7 @@
           <div class="form-row">
             <label>服务器地址（域名）<span class="req">*</span></label>
             <input type="text" id="serverUrl" placeholder="https://你的域名" value="">
-            <div class="hint">仅填写域名根地址，例如 https://your.domain，<b>不要</b>带 /cpsb 等路径；http/https/IP/域名均可</div>
+            <div class="hint">默认自动取系统设置中的当前域名（BASE_URL），可手动修改；仅填写域名根地址，例如 https://your.domain，<b>不要</b>带 /cpsb 等路径；http/https/IP/域名均可</div>
           </div>
           <div class="panel-nav">
             <button class="btn ghost" data-prev hidden>← 上一步</button>
@@ -738,9 +738,9 @@
           if (!c) return
           if (c.appName) appName.value = c.appName
           if (c.appId) { appId.value = c.appId; appId.dataset.touched = '1' }
-          // 服务器地址：优先用已保存值；否则自动获取当前访问域名（协议+host），无需手动填写
-          if (c.serverUrl) serverUrl.value = c.serverUrl
-          else serverUrl.value = window.location.origin
+          // 服务器地址优先取系统当前域名（BASE_URL），避免改域名后仍使用旧保存值
+          const currentBase = r.systemBaseUrl || c.systemBaseUrl || ''
+          serverUrl.value = currentBase || c.serverUrl || window.location.origin || ''
           if (c.splash && c.splash.bg) $('splashBg').value = c.splash.bg
           if (c.splash && c.splash.duration) $('splashDuration').value = c.splash.duration
           if (c.orientation) $('orientation').value = c.orientation

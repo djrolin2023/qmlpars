@@ -8,7 +8,7 @@ module.exports = function (ctx) {
   const fsp = require('fs/promises')
   const path = require('path')
   const { execFile, spawn } = require('child_process')
-  const { router, authMiddleware } = ctx
+  const { router, authMiddleware, config } = ctx
 
   const ROOT = ctx.root
   const APP_DIR = path.join(ROOT, 'android-app')
@@ -373,11 +373,12 @@ export default config;
   // 读取已保存的打包配置（供前端回填，避免每次重填）。不返回密码等敏感字段。
   router.get('/api/admin/buildapp/config', authMiddleware, async (req, res) => {
     try {
-      if (!fs.existsSync(BUILD_CONFIG)) return res.json({ success: true, config: null })
+      const systemBaseUrl = config.BASE_URL || ''
+      if (!fs.existsSync(BUILD_CONFIG)) return res.json({ success: true, config: null, systemBaseUrl })
       const cfg = JSON.parse(await fsp.readFile(BUILD_CONFIG, 'utf8'))
-      res.json({ success: true, config: cfg })
+      res.json({ success: true, config: cfg, systemBaseUrl })
     } catch (e) {
-      res.json({ success: true, config: null })
+      res.json({ success: true, config: null, systemBaseUrl: config.BASE_URL || '' })
     }
   })
 
