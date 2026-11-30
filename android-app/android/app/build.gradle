@@ -23,12 +23,12 @@ android {
             // 优先读取命令行注入的密钥路径/密码，缺失则留空（构建为 UNSIGNED，仅警告不中断）
             def ksFile = project.findProperty('KEYSTORE_FILE') ?: System.getenv('KEYSTORE_FILE')
             def ksPass = project.findProperty('KEYSTORE_PASSWORD') ?: System.getenv('KEYSTORE_PASSWORD')
-            def keyAlias = project.findProperty('KEY_ALIAS') ?: System.getenv('KEY_ALIAS')
+            def ksAlias = project.findProperty('KEY_ALIAS') ?: System.getenv('KEY_ALIAS')
             def keyPass = project.findProperty('KEY_PASSWORD') ?: System.getenv('KEY_PASSWORD')
             if (ksFile && new File(ksFile).exists()) {
                 storeFile file(ksFile)
                 storePassword ksPass ?: ''
-                keyAlias keyAlias ?: ''
+                keyAlias ksAlias ?: ''
                 keyPassword keyPass ?: ''
             } else {
                 logger.warn("⚠️ 未找到签名密钥（KEYSTORE_FILE），将构建 UNSIGNED APK，仅用于调试/内部分发")
