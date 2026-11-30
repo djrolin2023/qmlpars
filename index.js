@@ -225,6 +225,7 @@ app.use(require('./routes/admin')(ctx))    // 管理员接口 + 静态托管 + �
 app.use(require('./routes/backup')(ctx))   // 数据备份 / 恢复
 app.use(require('./routes/upgrade')(ctx))   // 在线升级（git 拉取）
 app.use(require('./routes/buildapp')(ctx))   // APP 离线打包构建
+app.use(require('./routes/domain')(ctx))     // 域名与 HTTPS 证书管理（Linux/nginx + certbot）
 
 // ================= PC 管理端 / 前台页面托管 =================
 const adminDir = path.join(__dirname, 'web', 'admin')
@@ -240,7 +241,7 @@ fs.mkdirSync(staticDir, { recursive: true })
 //       反而导致旧 h5-vehicles.html（含 location.replace('/admin/login.html')）被执行、跳后台。
 //       子页面统一由父页 iframe 的 src 直接带 ?v= 参数请求（见 web/h5/index.html），服务器直接返回 200 新版。
 // 每次修复前端后把 CACHE_BUST 改新值即可全量刷新入口，无需动 version.json。
-const CACHE_BUST = '20260826g'
+const CACHE_BUST = '20261130c'
 function vBust(){
   return function(req, res, next){
     if((req.path === '' || req.path === '/') && !req.query.v){

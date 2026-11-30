@@ -7,7 +7,7 @@
 
 内部车辆识别小程序后端 + 前端（车牌识别 / 车辆管理 / 识别记录）。
 - 名称：`qmlpars-vehicle-server`（车牌识别 qmlpars）
-- 部署机：**群晖（Synology）**，运行于 `/volume1/web/jyedu`
+- 部署机：**群晖（Synology）**，运行于 `/volume1/web/qmlpars`
 - 对外域名：`jyedu.wl.gd.cn`
 - 技术栈：Node.js + Express + better-sqlite3 + sharp（图片处理）+ Capacitor（安卓 APP 打包）
 
@@ -21,7 +21,7 @@
 | `auth.js` | 管理员登录鉴权、token、密码哈希 |
 | `ocr.js` / `plate.js` | 车牌识别（百度/腾讯 OCR 通道） |
 | `image.js` | 图片处理（透明 PNG 合成渐变底，见 app.md 三） |
-| `routes/` | 路由模块：`admin.js`（后台+静态）、`public.js`（公开识别接口）、`buildapp.js`（APP 打包）、`backup.js`（备份）、`upgrade.js`（在线升级 git 拉取） |
+| `routes/` | 路由模块：`admin.js`（后台+静态）、`public.js`（公开识别接口）、`buildapp.js`（APP 打包）、`backup.js`（备份）、`upgrade.js`（在线升级 git 拉取）、`domain.js`（Linux/nginx 域名与 HTTPS 证书） |
 | `web/` | 前端：`web/admin/`（后台管理）、`web/cpsb/`（移动端车牌识别页）、`web/app/`（APP 落地页） |
 | `app/` | **APP 打包前端源**（拷贝进安卓工程） |
 | `android-app/` | Capacitor 安卓工程（gradle / manifest / res） |
@@ -61,6 +61,10 @@
    - 详细见 `app.md`。
 4. **数据备份/恢复**：`routes/backup.js`。
 5. **在线升级**：`routes/upgrade.js`（git pull 拉取更新）。
+6. **域名与 HTTPS 证书**：`routes/domain.js` + 系统设置页「域名证书」标签（`web/admin/settings.html` + `js/domain.js`，仅 Linux/nginx + certbot 部署）。
+   - 后台可随时改域名、切换 Let’s Encrypt / 自定义证书 / 纯 HTTP，并上传新证书或手动续期。
+   - 会同步写 `settings.BASE_URL` 与 `.env`，改 `/etc/nginx/conf.d/qmlpars.conf` 的 `server_name`，改前自动备份、nginx 校验通过后再重载。
+   - 群晖 DSM/Web Station 环境无 `/etc/nginx/conf.d/qmlpars.conf`，该面板会显示不可用，域名/证书仍由 DSM 管理。
 
 ## 六、账号安全
 

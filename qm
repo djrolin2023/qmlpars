@@ -9,7 +9,7 @@ set -e
 # 安装目录（由 install.sh 注入；找不到时尝试常见位置）
 QMLPARS_HOME="${QMLPARS_HOME:-/wwwroot/qmlpars}"
 if [ ! -d "$QMLPARS_HOME" ]; then
-  for d in /wwwroot/qmlpars /opt/qmlpars /volume1/web/jyedu; do
+  for d in /wwwroot/qmlpars /opt/qmlpars /volume1/web/qmlpars; do
     if [ -d "$d" ] && [ -f "$d/index.js" ]; then QMLPARS_HOME="$d"; break; fi
   done
 fi

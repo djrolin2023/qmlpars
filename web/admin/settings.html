@@ -148,6 +148,20 @@
       .nav-item { margin-bottom:0; white-space:nowrap; }
       .two-col { flex-direction:column; gap:0; }
     }
+    .dm-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; }
+    .dm-stat { background:#1D2733; border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+    .dm-stat .k { color:var(--muted); font-size:12px; margin-bottom:6px; }
+    .dm-stat .v { font-size:14px; font-weight:600; word-break:break-all; }
+    .dm-stat .v.ok { color:#86efac; }
+    .dm-stat .v.warn { color:#fcd34d; }
+    .dm-stat .v.bad { color:#f87171; }
+    .dm-box { background:#1D2733; border:1px solid var(--border); border-radius:12px; padding:16px; margin-top:14px; }
+    .dm-box h3 { margin:0 0 10px; font-size:14px; }
+    .dm-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+    .dm-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+    .dm-hint { color:var(--muted); font-size:12px; line-height:1.7; margin-top:10px; }
+    .dm-inline { display:flex; align-items:center; gap:8px; font-size:13px; }
+    .dm-file { display:block; padding:8px 0; font-size:13px; }
   </style>
 </head>
 <body class="embed">
@@ -158,6 +172,7 @@
         <div class="nav-item" data-tab="icp"><span class="ic" data-icon="icp"></span>备案信息</div>
         <div class="nav-item" data-tab="img"><span class="ic" data-icon="image"></span>站点图片</div>
         <div class="nav-item" data-tab="ocr"><span class="ic" data-icon="ocr"></span>OCR 配置</div>
+        <div class="nav-item" data-tab="domain"><span class="ic" data-icon="shield"></span>域名证书</div>
       </nav>
 
       <div class="panel-wrap">
@@ -205,6 +220,9 @@
           </div>
         </section>
 
+        <!-- 域名与证书 -->
+        <section class="panel" data-panel="domain" id="domain-panel"></section>
+
       </div>
     </div>
     <div class="page-footer one-line" id="site-footer-text"></div>
@@ -225,10 +243,12 @@
   <script src="js/common.js"></script>
   <script src="js/upgrade.js"></script>
   <script src="js/settings.js"></script>
+  <script src="js/domain.js"></script>
   <script>
     (async () => {
       if (!(await checkAuth())) { location.replace('login.html'); return; }
       initSettings();
+      initDomain();
     })();
   </script>
 </body>
