@@ -10,7 +10,10 @@ function initSettings() {
     ocr: ['BAIDU_API_KEY', 'BAIDU_SECRET_KEY', 'TENCENT_SECRET_ID', 'TENCENT_SECRET_KEY',
           'ALIYUN_ACCESS_KEY_ID', 'ALIYUN_ACCESS_KEY_SECRET', 'ALIYUN_REGION',
           'HUAWEI_AK', 'HUAWEI_SK', 'HUAWEI_PROJECT_ID', 'HUAWEI_REGION',
-          'CUSTOM_OCR_URL', 'CUSTOM_OCR_METHOD', 'CUSTOM_OCR_HEADERS', 'CUSTOM_OCR_BODY_TEMPLATE', 'CUSTOM_OCR_PLATE_FIELD', 'CUSTOM_OCR_CONFIDENCE_FIELD', 'CUSTOM_OCR_COLOR_FIELD']
+          'CUSTOM_OCR_URL', 'CUSTOM_OCR_METHOD', 'CUSTOM_OCR_HEADERS', 'CUSTOM_OCR_BODY_TEMPLATE',           'CUSTOM_OCR_PLATE_FIELD', 'CUSTOM_OCR_CONFIDENCE_FIELD', 'CUSTOM_OCR_COLOR_FIELD'],
+  ai: ['AI_QUALITY_ENABLED', 'AI_QUALITY_MIN_SHARPNESS', 'AI_QUALITY_MAX_OVEREXPOSE', 'AI_QUALITY_MIN_BRIGHTNESS',
+       'AI_PREPROCESS_ENABLED', 'AI_PREPROCESS_AUTOCONTRAST', 'AI_PREPROCESS_SHARPEN', 'AI_PREPROCESS_CROP',
+       'AI_LLM_ENABLED', 'AI_LLM_API_URL', 'AI_LLM_API_KEY', 'AI_LLM_MODEL', 'AI_LLM_TIMEOUT', 'AI_ATTR_ENABLED']
   }
   const LABELS = {
     BASE_URL: '系统对外地址（BASE_URL）',
@@ -39,7 +42,21 @@ function initSettings() {
     CUSTOM_OCR_BODY_TEMPLATE: '自定义 OCR 请求体模板',
     CUSTOM_OCR_PLATE_FIELD: '自定义 OCR 车牌字段',
     CUSTOM_OCR_CONFIDENCE_FIELD: '自定义 OCR 置信度字段',
-    CUSTOM_OCR_COLOR_FIELD: '自定义 OCR 颜色字段'
+    CUSTOM_OCR_COLOR_FIELD: '自定义 OCR 颜色字段',
+    AI_QUALITY_ENABLED: '图像质检（1=开启，0=关闭）',
+    AI_QUALITY_MIN_SHARPNESS: '质检：最低清晰度（越大越严格）',
+    AI_QUALITY_MAX_OVEREXPOSE: '质检：过曝占比上限（0~1）',
+    AI_QUALITY_MIN_BRIGHTNESS: '质检：最低亮度（0~1）',
+    AI_PREPROCESS_ENABLED: '识别增强（1=开启，0=关闭）',
+    AI_PREPROCESS_AUTOCONTRAST: '预处理：自动对比度（1=开启）',
+    AI_PREPROCESS_SHARPEN: '预处理：锐化（1=开启）',
+    AI_PREPROCESS_CROP: '预处理：裁剪区域（left,top,宽,高，百分比）',
+    AI_LLM_ENABLED: 'AI 助手（1=开启，0=关闭）',
+    AI_LLM_API_URL: '大模型接口地址（OpenAI 兼容）',
+    AI_LLM_API_KEY: '大模型 API Key',
+    AI_LLM_MODEL: '大模型名称',
+    AI_LLM_TIMEOUT: '大模型超时（毫秒）',
+    AI_ATTR_ENABLED: '车辆属性识别（1=开启，0=关闭）'
   }
   const PLACEHOLDERS = {
     BASE_URL: 'https://car.example.com（APP 打包自动读取此地址）',
@@ -64,9 +81,23 @@ function initSettings() {
     CUSTOM_OCR_BODY_TEMPLATE: '{"image":"{{base64}}"}',
     CUSTOM_OCR_PLATE_FIELD: 'plateNo',
     CUSTOM_OCR_CONFIDENCE_FIELD: 'confidence',
-    CUSTOM_OCR_COLOR_FIELD: 'color'
+    CUSTOM_OCR_COLOR_FIELD: 'color',
+    AI_QUALITY_ENABLED: '0（开启填 1）',
+    AI_QUALITY_MIN_SHARPNESS: '40',
+    AI_QUALITY_MAX_OVEREXPOSE: '0.35',
+    AI_QUALITY_MIN_BRIGHTNESS: '0.05',
+    AI_PREPROCESS_ENABLED: '0（开启填 1）',
+    AI_PREPROCESS_AUTOCONTRAST: '1',
+    AI_PREPROCESS_SHARPEN: '1',
+    AI_PREPROCESS_CROP: '留空不裁剪；例：0,45,100,55 表示只保留下方 55%',
+    AI_LLM_ENABLED: '0（开启填 1）',
+    AI_LLM_API_URL: 'https://api.deepseek.com/v1/chat/completions',
+    AI_LLM_API_KEY: '留空则不修改已保存的密钥',
+    AI_LLM_MODEL: 'deepseek-chat',
+    AI_LLM_TIMEOUT: '20000',
+    AI_ATTR_ENABLED: '0（开启填 1）'
   }
-  const allKeys = [...GROUPS.site, ...GROUPS.icp, ...GROUPS.img, ...GROUPS.ocr]
+  const allKeys = [...GROUPS.site, ...GROUPS.icp, ...GROUPS.img, ...GROUPS.ocr, ...GROUPS.ai]
   const store = {} // key -> {value, secret, image}
 
   let uploaded = {} // image key -> 已上传的 url（pending）
@@ -99,6 +130,7 @@ function initSettings() {
   function renderAll() {
     document.getElementById('site-fields').innerHTML = GROUPS.site.map(fieldHtml).join('')
     document.getElementById('icp-fields').innerHTML = GROUPS.icp.map(fieldHtml).join('')
+    document.getElementById('ai-fields').innerHTML = GROUPS.ai.map(fieldHtml).join('')
     renderOcrPanel()
     renderImg()
   }
@@ -388,6 +420,7 @@ function initSettings() {
 
   document.getElementById('save-site').onclick = () => saveGroup(GROUPS.site, 'save-site', '站点信息已保存')
   document.getElementById('save-info').onclick = () => saveGroup(GROUPS.icp, 'save-info', '备案信息已保存')
+  document.getElementById('save-ai').onclick = () => saveGroup(GROUPS.ai, 'save-ai', 'AI 设置已保存（即时生效）')
   document.getElementById('save-img').onclick = async () => {
     const btn = document.getElementById('save-img'); const old = btn.textContent; btn.disabled = true; btn.textContent = '保存中…'
     try {

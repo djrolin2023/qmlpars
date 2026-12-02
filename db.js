@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS vehicles (
   remark TEXT,
   photo TEXT,
   validUntil TEXT,
+  bodyColor TEXT,
+  vehicleType TEXT,
+  energyType TEXT,
   createdAt TEXT DEFAULT (datetime('now','localtime')),
   updatedAt TEXT DEFAULT (datetime('now','localtime'))
 );
@@ -45,8 +48,9 @@ CREATE TABLE IF NOT EXISTS recognition_logs (
   image TEXT,
   userId TEXT,
   userName TEXT,
-  username TEXT,
   flag TEXT DEFAULT 'normal',
+  aiQuality TEXT,
+  aiAttrs TEXT,
   createdAt TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_recog_plate_channel_time ON recognition_logs(plateNo, channel, createdAt);
@@ -126,35 +130,25 @@ try {
   if (!cols.includes('validUntil')) {
     db.exec('ALTER TABLE vehicles ADD COLUMN validUntil TEXT')
   }
+  if (!cols.includes('bodyColor')) db.exec('ALTER TABLE vehicles ADD COLUMN bodyColor TEXT')
+  if (!cols.includes('vehicleType')) db.exec('ALTER TABLE vehicles ADD COLUMN vehicleType TEXT')
+  if (!cols.includes('energyType')) db.exec('ALTER TABLE vehicles ADD COLUMN energyType TEXT')
 } catch (e) {
   // 忽略（极少数情况下表尚未就绪）
 }
 
-// 兼容旧表：recognition_logs 若缺少 channel 列（旧版本建的表）则补加，否则日志写入会一直失败
+// 兼容旧表：recognition_logs 缺列时补加。
+// 注意 SQLite 列名不区分大小写，必须用小写比较，否则 userName 会被误判为缺 username，
+// 导致后续 ALTER 抛错、aiQuality / aiAttrs 等新列永远加不上。
 try {
-  const cols = db.prepare('PRAGMA table_info(recognition_logs)').all().map(c => c.name)
-  if (!cols.includes('channel')) {
-    db.exec("ALTER TABLE recognition_logs ADD COLUMN channel TEXT DEFAULT 'mini'")
-  }
-  // 兼容旧表：补加 image 列（存储识别成功抓拍图地址）
-  if (!cols.includes('image')) {
-    db.exec('ALTER TABLE recognition_logs ADD COLUMN image TEXT')
-  }
-  // 兼容旧表：补加 userId / userName 列（记录操作人）
-  if (!cols.includes('userId')) {
-    db.exec('ALTER TABLE recognition_logs ADD COLUMN userId INTEGER')
-  }
-  if (!cols.includes('userName')) {
-    db.exec('ALTER TABLE recognition_logs ADD COLUMN userName TEXT')
-  }
-  // 兼容旧表：补加 username 列（记录操作人账号，展示为 账号/姓名）
-  if (!cols.includes('username')) {
-    db.exec('ALTER TABLE recognition_logs ADD COLUMN username TEXT')
-  }
-  // 兼容旧表：补加 flag 列（normal/white/black，标识黑白名单命中）
-  if (!cols.includes('flag')) {
-    db.exec("ALTER TABLE recognition_logs ADD COLUMN flag TEXT DEFAULT 'normal'")
-  }
+  const cols = db.prepare('PRAGMA table_info(recognition_logs)').all().map(c => c.name.toLowerCase())
+  if (!cols.includes('channel')) db.exec("ALTER TABLE recognition_logs ADD COLUMN channel TEXT DEFAULT 'mini'")
+  if (!cols.includes('image')) db.exec('ALTER TABLE recognition_logs ADD COLUMN image TEXT')
+  if (!cols.includes('userid')) db.exec('ALTER TABLE recognition_logs ADD COLUMN userId INTEGER')
+  if (!cols.includes('username')) db.exec('ALTER TABLE recognition_logs ADD COLUMN userName TEXT')
+  if (!cols.includes('flag')) db.exec("ALTER TABLE recognition_logs ADD COLUMN flag TEXT DEFAULT 'normal'")
+  if (!cols.includes('aiquality')) db.exec('ALTER TABLE recognition_logs ADD COLUMN aiQuality TEXT')
+  if (!cols.includes('aiattrs')) db.exec('ALTER TABLE recognition_logs ADD COLUMN aiAttrs TEXT')
 } catch (e) {
   // 忽略
 }

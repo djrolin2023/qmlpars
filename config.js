@@ -5,10 +5,12 @@
 // 文件拆分说明：
 //   - config/core.js  服务核心配置（端口/上传/管理员等）
 //   - config/ocr.js   OCR 各通道配置（百度/腾讯/阿里云/华为云/自定义）
-//   - config.js       入口：合并上面两个模块并导出，对调用方完全透明
+//   - config/ai.js    AI 功能配置（质检/预处理/助手/属性识别，默认关闭）
+//   - config.js       入口：合并上面各模块并导出，对调用方完全透明
 const db = require('./db')
 const buildCore = require('./config/core')
 const buildOcr = require('./config/ocr')
+const buildAi = require('./config/ai')
 
 // 从数据库 settings 表读取一个配置值
 // 注意：数据库中存在该 key 但值为空串('')时，也应回退到 fallback，
@@ -39,7 +41,10 @@ function migrateEnvToDb() {
     'ALIYUN_ACCESS_KEY_ID', 'ALIYUN_ACCESS_KEY_SECRET', 'ALIYUN_REGION',
     'HUAWEI_AK', 'HUAWEI_SK', 'HUAWEI_PROJECT_ID', 'HUAWEI_REGION',
     'CUSTOM_OCR_URL', 'CUSTOM_OCR_METHOD', 'CUSTOM_OCR_HEADERS', 'CUSTOM_OCR_BODY_TEMPLATE',
-    'CUSTOM_OCR_PLATE_FIELD', 'CUSTOM_OCR_CONFIDENCE_FIELD', 'CUSTOM_OCR_COLOR_FIELD'
+    'CUSTOM_OCR_PLATE_FIELD', 'CUSTOM_OCR_CONFIDENCE_FIELD', 'CUSTOM_OCR_COLOR_FIELD',
+    'AI_QUALITY_ENABLED', 'AI_QUALITY_MIN_SHARPNESS', 'AI_QUALITY_MAX_OVEREXPOSE', 'AI_QUALITY_MIN_BRIGHTNESS',
+    'AI_PREPROCESS_ENABLED', 'AI_PREPROCESS_AUTOCONTRAST', 'AI_PREPROCESS_SHARPEN', 'AI_PREPROCESS_CROP',
+    'AI_LLM_ENABLED', 'AI_LLM_API_URL', 'AI_LLM_API_KEY', 'AI_LLM_MODEL', 'AI_LLM_TIMEOUT', 'AI_ATTR_ENABLED'
   ]
   for (const k of envKeys) {
     const envVal = process.env[k]
@@ -53,7 +58,7 @@ function migrateEnvToDb() {
 // 否则普通 {...a, ...b} / Object.assign 会触发 getter 求值并变成静态值，
 // 导致「改配置即时生效」的特性被破坏。
 const config = {}
-const modules = [buildCore(dbGet), buildOcr(dbGet)]
+const modules = [buildCore(dbGet), buildOcr(dbGet), buildAi(dbGet)]
 for (const mod of modules) {
   Object.defineProperties(config, Object.getOwnPropertyDescriptors(mod))
 }

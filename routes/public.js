@@ -10,6 +10,7 @@ module.exports = function (ctx) {
   const { normalizePlate, toPlateKey } = require('../plate')
   const { recognizeByBaidu, recognizeByTencent, recognizeByAliyun, recognizeByHuawei, recognizeByCustom } = require('../ocr')
   const { compressForOcr } = require('../image')
+  const ai = require('../ai')
   const { isVehicleValid } = require('./common')
 
   // 并发去重锁：同一张图（按 base64/url 指纹）正在识别时复用同一 Promise，
@@ -193,10 +194,25 @@ module.exports = function (ctx) {
         if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (e) {} }
         return res.status(500).json({ success: false, message: '未配置任何 OCR 通道（请到系统设置填写百度或腾讯 OCR 密钥）' })
       }
-      // 先压缩图片 base64（减小体积与内存），失败则回退原图；url 场景不做压缩
+      // 图像质检：不通过直接提示重拍，不消耗 OCR 配额（仅对上传文件生效，URL 场景跳过）
+      let qualityInfo = null
+      if (req.file && config.AI_QUALITY_ENABLED) {
+        qualityInfo = await ai.checkImageQuality(req.file.path, config)
+        if (!qualityInfo.passed) {
+          const msg = '图片质量不合格：' + qualityInfo.reasons.join('；') + '，请重拍'
+          if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (e) {} }
+          return res.status(400).json({ success: false, message: msg, data: { quality: qualityInfo } })
+        }
+      }
+      // 压缩图片 base64（减小体积与内存）；开启预处理时改用 AI 增强链路
       let ocrB64 = imageBase64
       if (req.file && imageBase64) {
-        try { const c = await compressForOcr(req.file.path); if (c) ocrB64 = c } catch (_) {}
+        try {
+          const c = config.AI_PREPROCESS_ENABLED
+            ? await ai.preprocessForOcr(req.file.path, config)
+            : await compressForOcr(req.file.path)
+          if (c) ocrB64 = c
+        } catch (_) {}
       }
       // 并发去重：同一张图指纹（base64/url）复用一次识别，避免多通道并行触发各家限速竞态
       const ocrKey = ocrB64 || imageUrl || ('rand' + Date.now() + Math.random())
@@ -235,9 +251,29 @@ module.exports = function (ctx) {
       }
       const snapImageUrl = snapFile ? `/uploads/snapshots/${snapFile}` : null
       // 仅当成功识别出车牌才记录；无论库中是否命中车辆都入库
+      let logId = null
       if (plateNo) {
         const opUsername = (req.user && req.user.username) || (req.admin && req.admin.username) || null
-        ctx.logRecognition(plateNo, source, result.confidence, vehicle ? '成功' : '无车辆数据', channel, snapImageUrl, req.user ? req.user.userId : null, opName, opUsername)
+        const logResult = ctx.logRecognition(plateNo, source, result.confidence, vehicle ? '成功' : '无车辆数据', channel, snapImageUrl, req.user ? req.user.userId : null, opName, opUsername)
+        logId = logResult && logResult.id
+        if (logId && qualityInfo) {
+          try { db.prepare('UPDATE recognition_logs SET aiQuality=? WHERE id=?').run(JSON.stringify(qualityInfo), logId) } catch (_) {}
+        }
+      }
+      // 车辆属性识别：异步执行，不拖慢识别响应；结果写入日志并回写车辆档案
+      if (config.AI_ATTR_ENABLED && ai.isLlmConfigured(config) && snapFile) {
+        const attrPath = path.join(ctx.SNAP_DIR, snapFile)
+        setImmediate(async () => {
+          try {
+            const attrs = await ai.recognizeAttributes(attrPath, config)
+            if (!attrs) return
+            if (logId) db.prepare('UPDATE recognition_logs SET aiAttrs=? WHERE id=?').run(JSON.stringify(attrs), logId)
+            if (vehicle && vehicle.id) {
+              db.prepare('UPDATE vehicles SET bodyColor=?, vehicleType=?, energyType=? WHERE id=?')
+                .run(attrs.bodyColor || null, attrs.vehicleType || null, attrs.energyType || null, vehicle.id)
+            }
+          } catch (e) { console.error('[ai] 属性识别结果更新失败:', e.message) }
+        })
       }
       const stat = db.prepare('SELECT COUNT(*) AS cnt, MAX(createdAt) AS lastAt FROM recognition_logs WHERE plateNo = ?').get(plateNo || '') || { cnt: 0, lastAt: '' }
       res.json({
@@ -255,6 +291,22 @@ module.exports = function (ctx) {
     } catch (err) {
       if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (e) {} }
       res.status(500).json({ success: false, message: err.message })
+    }
+  })
+
+  // AI 管理助手：自然语言查询统计 / 车辆信息（后台与前台共用）
+  router.post('/api/ai/assistant', userAuthMiddleware, async (req, res) => {
+    try {
+      if (!config.AI_LLM_ENABLED) {
+        return res.status(400).json({ success: false, message: 'AI 助手未启用，请先在系统设置 → AI 设置中开启' })
+      }
+      if (!ai.isLlmConfigured(config)) {
+        return res.status(400).json({ success: false, message: '大模型未配置，请先填写接口地址与密钥' })
+      }
+      const data = await ai.assistantAnswer(req.body && req.body.question, config, db)
+      res.json({ success: true, data })
+    } catch (e) {
+      res.status(500).json({ success: false, message: e.message })
     }
   })
 

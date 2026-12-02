@@ -193,9 +193,12 @@ function logRecognition(plateNo, source, confidence, result, channel, image, use
       }
     }
     // 3) 入库
-    db.prepare('INSERT INTO recognition_logs (plateNo, source, channel, confidence, result, image, userId, userName, username, flag) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(norm || plateNo || '', source || '', ch, confidence || 0, result || '', image || null, userId || null, userName || null, username || null, flag)
-    return { deduped: false, flag }
+    // SQLite 列名不区分大小写，历史表中的 userName/username 实为同一列；
+    // 统一在 userName 中保存「账号/姓名」，与后台日志页展示格式一致。
+    const opText = username && userName && username !== userName ? `${username}/${userName}` : (username || userName || '')
+    const info = db.prepare('INSERT INTO recognition_logs (plateNo, source, channel, confidence, result, image, userId, userName, flag) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(norm || plateNo || '', source || '', ch, confidence || 0, result || '', image || null, userId || null, opText || null, flag)
+    return { deduped: false, flag, id: info && info.lastInsertRowid != null ? Number(info.lastInsertRowid) : null }
   } catch (e) { /* 忽略日志错误 */ return { deduped: false, error: String(e) } }
 }
 

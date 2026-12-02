@@ -824,7 +824,22 @@ module.exports = function (ctx) {
     { key: 'LOGO_ICON_URL', label: 'LOGO-纯图标（菜单/页脚）', placeholder: '/static/images/logo.png', secret: false, image: true },
     { key: 'LOGO_HORIZONTAL_URL', label: 'LOGO-横版（图标+公司名）', placeholder: '/static/images/logo2.png', secret: false, image: true },
     { key: 'LOGO_VERTICAL_URL', label: 'LOGO-竖版（图标在上+公司名）', placeholder: '/static/images/logo3.png', secret: false, image: true },
-    { key: 'POLICE_ICON_URL', label: '公安备案图标', placeholder: '/static/images/police.png', secret: false, image: true, hideInForm: true }
+    { key: 'POLICE_ICON_URL', label: '公安备案图标', placeholder: '/static/images/police.png', secret: false, image: true, hideInForm: true },
+    // AI 功能（默认关闭，配置后生效）
+    { key: 'AI_QUALITY_ENABLED', label: '图像质检（1=开启，0=关闭）', placeholder: '0', secret: false },
+    { key: 'AI_QUALITY_MIN_SHARPNESS', label: '质检-最低清晰度', placeholder: '40', secret: false },
+    { key: 'AI_QUALITY_MAX_OVEREXPOSE', label: '质检-过曝占比上限（0~1）', placeholder: '0.35', secret: false },
+    { key: 'AI_QUALITY_MIN_BRIGHTNESS', label: '质检-最低亮度（0~1）', placeholder: '0.05', secret: false },
+    { key: 'AI_PREPROCESS_ENABLED', label: '识别增强（1=开启，0=关闭）', placeholder: '0', secret: false },
+    { key: 'AI_PREPROCESS_AUTOCONTRAST', label: '预处理-自动对比度（1=开启）', placeholder: '1', secret: false },
+    { key: 'AI_PREPROCESS_SHARPEN', label: '预处理-锐化（1=开启）', placeholder: '1', secret: false },
+    { key: 'AI_PREPROCESS_CROP', label: '预处理-裁剪区域（left,top,宽,高，百分比）', placeholder: '0,45,100,55', secret: false },
+    { key: 'AI_LLM_ENABLED', label: 'AI 助手（1=开启，0=关闭）', placeholder: '0', secret: false },
+    { key: 'AI_LLM_API_URL', label: '大模型接口地址（OpenAI 兼容）', placeholder: 'https://api.deepseek.com/v1/chat/completions', secret: false },
+    { key: 'AI_LLM_API_KEY', label: '大模型 API Key', placeholder: '', secret: true },
+    { key: 'AI_LLM_MODEL', label: '大模型名称', placeholder: 'deepseek-chat', secret: false },
+    { key: 'AI_LLM_TIMEOUT', label: '大模型超时（毫秒）', placeholder: '20000', secret: false },
+    { key: 'AI_ATTR_ENABLED', label: '车辆属性识别（1=开启，0=关闭）', placeholder: '0', secret: false }
   ]
   function maskSecret(v) {
     v = v || ''

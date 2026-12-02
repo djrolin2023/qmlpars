@@ -158,7 +158,9 @@ async function doScanOnce(manual){
     const plateNo=(j.data&&j.data.plateNo)?j.data.plateNo:j.plateNo;
     if(j.success&&plateNo){ showResult(plateNo,j.data); onScanSuccess(); return true; }
     else {
-      document.getElementById('camStatus').textContent='未识别到车牌，请对准车牌、保持光线充足';
+      // 图像质检失败时展示后端的具体原因（模糊/过暗/反光），其余情况沿用通用提示
+      const qMsg = (j.data && j.data.quality && j.message) ? j.message : '';
+      document.getElementById('camStatus').textContent = qMsg || '未识别到车牌，请对准车牌、保持光线充足';
       // 仅在自动扫描进行中才播报（手动查询/暂停/出结果待继续时不播）
       if(scanState==='auto' && scanning){
         const ns=Date.now();

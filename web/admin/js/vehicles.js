@@ -280,8 +280,8 @@ function formatValidCell(v) {
 function initVehicles() {
   try {
     initColResize('vehTbl',
-      ['check', 'photo', 'plate', 'owner', 'phone', 'dept', 'valid', 'remark', 'op'],
-      { check: 42, photo: 76, plate: 110, owner: 90, phone: 120, dept: 110, valid: 120, remark: 150, op: 150 },
+      ['check', 'photo', 'plate', 'owner', 'phone', 'dept', 'valid', 'ai', 'remark', 'op'],
+      { check: 42, photo: 76, plate: 110, owner: 90, phone: 120, dept: 110, valid: 120, ai: 130, remark: 150, op: 150 },
       'vehTbl_colwidths', { lastFixed: 'op' })
   } catch (e) {
     console.error('initColResize failed:', e)
@@ -385,9 +385,14 @@ async function loadDepFilter() {
   } catch (e) { /* 忽略，保留默认全部部门 */ }
 }
 
+function formatAiAttrs(v) {
+  const parts = [v.bodyColor, v.vehicleType, v.energyType].filter(Boolean).map(esc)
+  return parts.length ? parts.join(' / ') : '<span class="muted">—</span>'
+}
+
 async function loadVehicles() {
   const box = document.getElementById('list');
-  box.innerHTML = '<tr><td colspan="9" class="empty">加载中…</td></tr>';
+  box.innerHTML = '<tr><td colspan="10" class="empty">加载中…</td></tr>';
   try {
     const qs = new URLSearchParams({ page: vState.page, pageSize: vState.pageSize, keyword: vState.keyword });
     if (vState.department) qs.set('department', vState.department);
@@ -405,7 +410,7 @@ async function loadVehicles() {
 
     const tbody = document.getElementById('list');
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="9" class="empty">暂无车辆</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" class="empty">暂无车辆</td></tr>';
       document.getElementById('empty').style.display = 'none';
     } else {
       tbody.innerHTML = list.map(v => {
@@ -418,6 +423,7 @@ async function loadVehicles() {
           <td>${esc(v.phone || '')}</td>
           <td>${renderDepTag(v.department)}</td>
           <td>${formatValidCell(v.validUntil)}</td>
+          <td>${formatAiAttrs(v)}</td>
           <td class="remark-cell">${esc(v.remark || '')}</td>
           <td>
             <button class="btn sm warn" onclick="editVehicle(${v.id})">编辑</button>
@@ -440,7 +446,7 @@ async function loadVehicles() {
     vState.reload = loadVehicles;
     renderPager('pager', vState);
   } catch (e) {
-    document.getElementById('list').innerHTML = '<tr><td colspan="9" class="empty">' + esc(e.message) + '</td></tr>';
+    document.getElementById('list').innerHTML = '<tr><td colspan="10" class="empty">' + esc(e.message) + '</td></tr>';
   }
 }
 
