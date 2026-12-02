@@ -99,7 +99,46 @@ pm2 restart qmlpars   # 完全重启
 > 注意：本环境若直接执行 `node index.js` 可能因 `LD_LIBRARY_PATH` 指向错误 `libstdc++` 而报
 > `GLIBCXX_3.4.xx not found`。请始终使用 `bash start.sh`，或在命令前加 `env -u LD_LIBRARY_PATH`。
 
-### 4. Docker 部署（Docker Hub 不可访问时）
+### 4. 已有宝塔 / 1Panel / 部分环境的安装
+
+如果机器已经装了宝塔、1Panel、nginx、MySQL、PHP 或其他 Node 服务，不需要重装系统，按下面方式部署即可。
+
+1. 先确认内部端口未被占用，例如 `7081`：
+
+   ```bash
+   ss -ltnp | grep 7081
+   ```
+
+2. 把项目上传到最终安装目录，例如 `/www/wwwroot/qmlpars` 或 `/opt/qmlpars`，并进入该目录执行：
+
+   ```bash
+   cd /www/wwwroot/qmlpars
+   bash install.sh --no-mirror --no-android-sdk
+   ```
+
+   - `--no-mirror`：保留现有系统软件源，不修改 apt/yum/dnf 源。
+   - `--no-android-sdk`：本机不打包 APK 时不装 Android SDK/JDK/Gradle。
+   - 建议在**最终安装目录内**执行安装脚本，避免脚本清空目标目录。
+   - 安装脚本不会再安装 nginx 或申请证书，不会动宝塔/1Panel 已有的网站配置。
+
+3. 在面板里添加反向代理：
+
+   - 宝塔：`网站` → `添加站点` → `反向代理` → 目标 URL 填 `http://127.0.0.1:7081`。
+   - 1Panel：`网站` → `创建网站` → `反向代理` → 代理地址填 `127.0.0.1:7081`。
+
+4. 在面板里为站点申请 SSL 证书。
+
+5. 登录后台「系统设置」填写系统地址，例如 `https://car.example.com`。APP 打包页会自动读取该地址。
+
+6. 如本机还要打包 APK，再执行：
+
+   ```bash
+   bash install.sh --android-only
+   ```
+
+> 如果机器上已有旧版 Node 且不能升级，项目实际需要 Node `>=22.5`（`node:sqlite`）。这种情况下要么单独安装 Node 22 并调整 PATH，要么改用 Docker 隔离部署。
+
+### 5. Docker 部署（Docker Hub 不可访问时）
 
 `scripts/up.sh` 不再依赖 `docker pull djrolin/qmlpars:...`，而是从 Gitee 拉取源码后使用 `docker compose up -d --build` 在本地构建。Docker Hub 不可访问时，通过 `DOCKER_MIRROR` 指定你所在网络可用的镜像加速域名即可：
 
@@ -111,7 +150,7 @@ DOCKER_MIRROR=镜像加速域名 bash <(curl -sSL https://gitee.com/dj_rolin/qml
 
 如果镜像源也不可用，请在服务器上自行导入基础镜像或在 `/etc/docker/daemon.json` 配置可用的 `registry-mirrors`。
 
-### 5. 生成自有镜像并推送到 Registry/Harbor
+### 6. 生成自有镜像并推送到 Registry/Harbor
 
 `gitee.com/dj_rolin/qmlpars:latest` 不是标准 Docker Registry 地址；Gitee 代码仓库不能直接当镜像仓库使用。可以使用自建 Registry/Harbor，例如 `reg.jy.wl.gd.cn/qm/qmlpars:latest`。
 

@@ -111,12 +111,15 @@ tui_gauge_end() {
 # ---------- 命令行参数解析 ----------
 #   --no-android-sdk   跳过 Android SDK / JDK 构建链安装（该机仅运行服务，不打包 APP）
 #   --android-only     仅安装安卓构建链（不重装服务/重置密码），用于构建机就绪验证
+#   --no-mirror        不修改系统软件源（宝塔/1Panel/已有环境推荐）
 SKIP_ANDROID_SDK=0
 ANDROID_ONLY=0
+SKIP_MIRROR=0
 for arg in "$@"; do
   case "$arg" in
     --no-android-sdk) SKIP_ANDROID_SDK=1 ;;
     --android-only) ANDROID_ONLY=1 ;;
+    --no-mirror) SKIP_MIRROR=1 ;;
   esac
 done
 
@@ -603,7 +606,11 @@ EOF
   esac
 }
 step_start "配置国内软件源（清华 / 阿里云）"
-configure_mirror
+if [ "$SKIP_MIRROR" = "1" ]; then
+  echo "==> 已通过 --no-mirror 跳过，保留现有系统软件源"
+else
+  configure_mirror
+fi
 step_done "配置国内软件源（清华 / 阿里云）"
 
 ###########################################################
