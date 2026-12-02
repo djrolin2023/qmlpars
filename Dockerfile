@@ -1,8 +1,10 @@
 # ============================================================
 # 阶段 0 · base：node22-alpine + 系统运行依赖（所有 profile 共用）
 # 注：不用 Debian slim 是为了体积（~60MB vs ~150MB base 层）；Alpine 3.20 带 node-22
+# DOCKER_MIRROR 不可用时，可通过 --build-arg NODE_IMAGE=... 指定本地/加速镜像
 # ============================================================
-FROM node:22-alpine3.20 AS base
+ARG NODE_IMAGE=node:22-alpine3.20
+FROM ${NODE_IMAGE} AS base
 LABEL maintainer="QianMing Studio <admin@qmlpars.com>" \
       org.opencontainers.image.title="qmlpars" \
       org.opencontainers.image.description="乾明车牌识别自建后端" \
@@ -59,8 +61,10 @@ CMD ["node", "index.js"]
 # 阶段 2 · builder-base：runtime + JDK17 + Android SDK + Gradle 预热
 # 镜像大小 ≈ 4.2GB，仅限需要在容器里「APP 打包」的机器
 # 注意：必须用 Debian 因为 Android SDK command-line tools 只发行 glibc 版，musl(alpine) 跑不了
+# DOCKER_MIRROR 不可用时，可通过 --build-arg JDK_IMAGE=... 指定本地/加速镜像
 # ============================================================
-FROM eclipse-temurin:17-jdk-jammy AS builder-base
+ARG JDK_IMAGE=eclipse-temurin:17-jdk-jammy
+FROM ${JDK_IMAGE} AS builder-base
 LABEL stage=builder-intermediate
 ENV DEBIAN_FRONTEND=noninteractive \
     ANDROID_SDK_ROOT=/opt/android-sdk \

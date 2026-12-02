@@ -32,7 +32,10 @@ services:
       context: .
       dockerfile: Dockerfile
       target: runtime
-      args: { NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}" }
+      args:
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine3.20}"
+        JDK_IMAGE: "${JDK_IMAGE:-eclipse-temurin:17-jdk-jammy}"
     container_name: qmlpars
     hostname: qmlpars
     environment:
@@ -72,7 +75,10 @@ services:
       context: .
       dockerfile: Dockerfile
       target: builder
-      args: { NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}" }
+      args:
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine3.20}"
+        JDK_IMAGE: "${JDK_IMAGE:-eclipse-temurin:17-jdk-jammy}"
     container_name: qmlpars
     hostname: qmlpars
     environment:
@@ -110,7 +116,7 @@ services:
   # ====================== Nginx 反代 + HTTP/2 + 静态缓存 ======================
   nginx:
     <<: [*restart-policy]
-    image: nginx:1.27-alpine
+    image: ${NGINX_IMAGE:-nginx:1.27-alpine}
     container_name: qmlpars-nginx
     depends_on:
       qmlpars:         { condition: service_healthy, required: false }
@@ -135,7 +141,7 @@ services:
   # ====================== Certbot：证书自动申请 + 续期 ======================
   certbot:
     <<: [*restart-policy]
-    image: certbot/certbot:v2.11.0
+    image: ${CERTBOT_IMAGE:-certbot/certbot:v2.11.0}
     container_name: qmlpars-certbot
     profiles: [ "certbot" ]   # 只有有域名的客户才启
     volumes:
@@ -150,7 +156,7 @@ services:
   # ====================== 可选：Watchtower 自动更新镜像（每天 3:00 拉取）======================
   watchtower:
     <<: [*restart-policy]
-    image: containrrr/watchtower:1.7.1
+    image: ${WATCHTOWER_IMAGE:-containrrr/watchtower:1.7.1}
     container_name: qmlpars-watchtower
     profiles: [ "autoupdate" ]
     environment:

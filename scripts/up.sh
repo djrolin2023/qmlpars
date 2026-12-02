@@ -71,11 +71,20 @@ if [ -t 0 ]; then
   [[ "$yn" =~ ^[Yy]$ ]] && PROFILE="builder"
 fi
 
-# ---------- Step 6: 启动 ----------
+# ---------- Step 5.5: 镜像源（Docker Hub 不可访问时设置 DOCKER_MIRROR=镜像域名）----------
+MIRROR_HOST="${DOCKER_MIRROR#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%/}"
+MIRROR_PREFIX="${MIRROR_HOST:+${MIRROR_HOST}/}"
+export NODE_IMAGE="${NODE_IMAGE:-${MIRROR_PREFIX}node:22-alpine3.20}"
+export JDK_IMAGE="${JDK_IMAGE:-${MIRROR_PREFIX}eclipse-temurin:17-jdk-jammy}"
+export NGINX_IMAGE="${NGINX_IMAGE:-${MIRROR_PREFIX}nginx:1.27-alpine}"
+export CERTBOT_IMAGE="${CERTBOT_IMAGE:-${MIRROR_PREFIX}certbot/certbot:v2.11.0}"
+export WATCHTOWER_IMAGE="${WATCHTOWER_IMAGE:-${MIRROR_PREFIX}containrrr/watchtower:1.7.1}"
+[ -n "$MIRROR_HOST" ] && info "使用 Docker 镜像源: $MIRROR_HOST"
+
+# ---------- Step 6: 启动（优先本地构建，避免依赖 Docker Hub 上的成品镜像）----------
 info "启动服务（profile=${PROFILE}）..."
 mkdir -p data/env && touch data/env/.env   # 宿主机 .env 不存在时保证挂载不报错
-docker compose --profile "$PROFILE" pull
-docker compose --profile "$PROFILE" up -d --remove-orphans
+docker compose --profile "$PROFILE" up -d --build --remove-orphans
 
 # ---------- Step 7: 等健康检查 + 打印结果 ----------
 echo

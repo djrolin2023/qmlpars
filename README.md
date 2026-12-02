@@ -99,6 +99,18 @@ pm2 restart qmlpars   # 完全重启
 > 注意：本环境若直接执行 `node index.js` 可能因 `LD_LIBRARY_PATH` 指向错误 `libstdc++` 而报
 > `GLIBCXX_3.4.xx not found`。请始终使用 `bash start.sh`，或在命令前加 `env -u LD_LIBRARY_PATH`。
 
+### 4. Docker 部署（Docker Hub 不可访问时）
+
+`scripts/up.sh` 不再依赖 `docker pull djrolin/qmlpars:...`，而是从 Gitee 拉取源码后使用 `docker compose up -d --build` 在本地构建。Docker Hub 不可访问时，通过 `DOCKER_MIRROR` 指定你所在网络可用的镜像加速域名即可：
+
+```bash
+DOCKER_MIRROR=镜像加速域名 bash <(curl -sSL https://gitee.com/dj_rolin/qmlpars/raw/main/scripts/up.sh)
+```
+
+`DOCKER_MIRROR` 只填写域名，不要带 `https://`，例如 `DOCKER_MIRROR=docker.m.daocloud.io`。脚本会自动为 `node`、`eclipse-temurin`、`nginx`、`certbot`、`watchtower` 等基础镜像加前缀。也可以单独设置 `NODE_IMAGE`、`JDK_IMAGE`、`NGINX_IMAGE`、`CERTBOT_IMAGE`、`WATCHTOWER_IMAGE` 覆盖。
+
+如果镜像源也不可用，请在服务器上自行导入基础镜像或在 `/etc/docker/daemon.json` 配置可用的 `registry-mirrors`。
+
 ---
 
 ## 配置说明
