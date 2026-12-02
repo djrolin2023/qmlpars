@@ -15,9 +15,9 @@ async function hasTransparency(filePath) {
   const meta = await sharp(filePath).metadata()
   if (meta.format !== 'png' || !meta.hasAlpha) return false
   const stats = await sharp(filePath).stats()
-  const alpha = stats.channels.find(c => c.alpha)
-  if (!alpha) return false
-  return alpha.min < 255
+  // sharp.stats().channels 是 RGB(A) 通道数组，没有 alpha 字段；第 4 个通道才是 alpha
+  if (stats.channels.length < 4) return false
+  return stats.channels[3].min < 255
 }
 
 // 把透明 PNG 合成渐变底，覆盖写回原文件（输出为不透明 PNG）

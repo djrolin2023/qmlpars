@@ -18,13 +18,32 @@ set -e
 # 避免交互误填 / 、/root、/wwwroot 父目录等导致整盘数据被删
 safe_rm_home() {
   local d="$HOME_DIR"
+  # 安装目录与脚本所在目录相同时不删除，避免删掉正在执行的脚本和本地安装包
+  if [ "$d" = "$SCRIPT_DIR" ]; then
+    echo "==> 安装目录与脚本目录相同，跳过清空目录"
+    return 0
+  fi
   case "$d" in
     /|/root|/home|/usr|/var|/etc|/bin|/sbin|/www|/wwwroot|/opt) echo "!! 拒绝删除危险路径: $d"; exit 1 ;;
   esac
   case "$d" in
-    /wwwroot/*|/opt/*|/srv/*|/data/*|/home/*) rm -rf "$d" ;;
-    *) echo "!! HOME_DIR($d) 不在允许的删除前缀(/wwwroot /opt /srv /data /home)，拒绝删除以防误删"; exit 1 ;;
+    /wwwroot/*|/opt/*|/srv/*|/data/*|/home/*|/volume[0-9]/*) rm -rf "$d" ;;
+    *) echo "!! HOME_DIR($d) 不在允许的删除前缀(/wwwroot /opt /srv /data /home /volumeN)，拒绝删除以防误删"; exit 1 ;;
   esac
+}
+
+# 项目使用 node:sqlite，要求 Node >= 22.5
+node_version_ok() {
+  command -v node >/dev/null 2>&1 || return 1
+  local full major minor rest
+  full="$(node -v 2>/dev/null | sed 's/^v//')"
+  major="${full%%.*}"
+  rest="${full#*.}"
+  minor="${rest%%.*}"
+  [[ "$major" =~ ^[0-9]+$ ]] && [[ "$minor" =~ ^[0-9]+$ ]] || return 1
+  [ "$major" -gt 22 ] && return 0
+  [ "$major" -eq 22 ] && [ "$minor" -ge 5 ] && return 0
+  return 1
 }
 
 # 隔离可能由 IDE/终端注入的 LD_LIBRARY_PATH（如 CodeBuddy CN 携带的 libstdc++ 会导致 node 崩溃）
@@ -86,7 +105,7 @@ tui_gauge_set() {
 }
 tui_gauge_end() {
   [ -z "$TUI_BIN" ] && return
-  [ -n "$TUI_GAUGE_PID" ] && { echo 100; sleep 0.1; } > /proc/$TUI_GAUGE_PID/fd/0 2>/dev/null; kill $TUI_GAUGE_PID 2>/dev/null; wait $TUI_GAUGE_PID 2>/dev/null
+  [ -n "$TUI_GAUGE_PID" ] && { echo 100; sleep 0.1; } > /proc/$TUI_GAUGE_PID/fd/0 2>/dev/null; kill $TUI_GAUGE_PID 2>/dev/null || true; wait $TUI_GAUGE_PID 2>/dev/null || true
 }
 
 # ---------- 命令行参数解析 ----------
@@ -102,7 +121,7 @@ for arg in "$@"; do
 done
 
 # ---------- 阶段式进度指示（全中文） ----------
-TOTAL_STEPS=13
+TOTAL_STEPS=11
 # 启动 TUI 进度条（无 whiptail 时 tui_gauge_begin 为空操作，零回归）
 tui_gauge_begin 100
 CUR_STEP=0
@@ -128,7 +147,6 @@ SYSTEM_NAME=""
 PKG_MGR=""
 PKG_UPDATE=""
 PKG_INSTALL=""
-NEED_EPEL=0
 
 collect_system_info() {
   if [ -f /etc/os-release ]; then
@@ -150,7 +168,6 @@ collect_system_info() {
           PKG_UPDATE="yum makecache"
           PKG_INSTALL="yum install -y"
         fi
-        NEED_EPEL=1
         ;;
       opensuse*|sles)
         PKG_MGR="zypper"
@@ -181,7 +198,6 @@ collect_system_info() {
       else
         PKG_MGR="yum"; PKG_UPDATE="yum makecache"; PKG_INSTALL="yum install -y"
       fi
-      NEED_EPEL=1
     fi
   fi
 }
@@ -240,7 +256,7 @@ android_chain_self_check() {
     echo "  ✗ sdkmanager 不存在（cmdline-tools 未安装或目录名不是 latest）"; ok=0
   fi
   local comp
-  for comp in platform-tools "platforms;android-34" "build-tools;34.0.0"; do
+  for comp in platform-tools "platforms;android-35" "build-tools;35.0.0"; do
     case "$comp" in
       platform-tools)  [ -d "$sdk_root/platform-tools" ] && echo "  ✓ platform-tools" || { echo "  ✗ 缺少 platform-tools（可执行: sdkmanager \"$comp\"）"; ok=0; } ;;
       'platforms;'*)   [ -d "$sdk_root/$comp" ] && echo "  ✓ $comp" || { echo "  ✗ 缺少 $comp（可执行: sdkmanager \"$comp\"）"; ok=0; } ;;
@@ -253,11 +269,10 @@ android_chain_self_check() {
   else
     echo "  ✗ JAVA_HOME 无效（$jh 下没有 java，可尝试安装 openjdk-17-jdk）"; ok=0
   fi
-  local node_major="$(node -v 2>/dev/null | sed 's/v//;s/\..*//')"
-  if [ -n "$node_major" ] && [ "$node_major" -ge 18 ]; then
-    echo "  ✓ Node.js $(node -v)（≥18）"
+  if node_version_ok; then
+    echo "  ✓ Node.js $(node -v)（≥22.5）"
   else
-    echo "  ✗ Node.js 版本过低或未安装（需 ≥18）"; ok=0
+    echo "  ✗ Node.js 版本过低或未安装（需 ≥22.5）"; ok=0
   fi
   if [ "$ok" -eq 1 ]; then
     echo "  => 构建环境就绪 ✓，可在后台「APP 打包」页面直接打包"
@@ -521,6 +536,26 @@ EOF
         $PKG_UPDATE
         return
       fi
+      # Debian 12/13 的 DEB822 格式为 /etc/apt/sources.list.d/debian.sources，
+      # 只改传统 sources.list 会被系统忽略；这里同步覆盖
+      if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+        DEB_VER="${VERSION_CODENAME:-bookworm}"
+        cat > /etc/apt/sources.list.d/debian.sources <<EOF
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/debian/
+Suites: ${DEB_VER} ${DEB_VER}-updates ${DEB_VER}-backports
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/debian/
+Suites: ${DEB_VER}-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+        $PKG_UPDATE
+        return
+      fi
       # 清华源（Ubuntu/Debian 通用，传统 sources.list 格式）
       case "$ID" in
         ubuntu)
@@ -591,19 +626,18 @@ ensure_git() {
   return 1
 }
 step_start "确保 git 可用"
-ensure_git
+ensure_git || true
 step_done "确保 git 可用"
 
 ###########################################################
-# 阶段 2/11：交互设置（域名 / 安装目录 / 端口 / 管理员密码）
-# 功能    ：安装前收集部署参数，密码以 * 号回显、二次确认；
-#           迁移模式（install_data.sh）会从包内 .env 读取原配置作为默认值
+# 阶段 2/10：交互设置（安装目录 / 端口 / 管理员密码）
+# 功能    ：安装前收集本地部署参数，密码以 * 号回显、二次确认；
+#           对外域名统一在后台「系统设置」填写，安装脚本不再询问
 # 出错排查：输入值会立即校验；密码至少 6 位且两次一致
 ###########################################################
-step_start "交互设置（域名 / 安装目录 / 端口 / 管理员密码）"
+step_start "交互设置（安装目录 / 端口 / 管理员密码）"
 
-# 迁移模式：从数据包内 .env 读取旧配置，作为交互默认值（回车沿用）
-OLD_DOMAIN=""
+# 迁移模式：从数据包内 .env 读取旧端口作为默认值
 OLD_PORT=""
 if [ "$DATA_MODE" = "1" ] && [ -f "$SCRIPT_DIR/$PKG_NAME" ]; then
   TMP_ENV="/tmp/qmlpars_env_check"
@@ -611,9 +645,7 @@ if [ "$DATA_MODE" = "1" ] && [ -f "$SCRIPT_DIR/$PKG_NAME" ]; then
   tar xzf "$SCRIPT_DIR/$PKG_NAME" -C "$TMP_ENV" ./.env 2>/dev/null || true
   if [ -f "$TMP_ENV/.env" ]; then
     OLD_PORT="$(grep '^PORT=' "$TMP_ENV/.env" | tail -1 | sed 's/^PORT=//' | tr -d '\r\n ')"
-    OLD_BASE="$(grep '^BASE_URL=' "$TMP_ENV/.env" | tail -1 | sed 's/^BASE_URL=//' | tr -d '\r\n ')"
-    OLD_DOMAIN="$(echo "$OLD_BASE" | sed 's#^https\?://##; s#/.*##; s#\r##g')"
-    echo "==> 迁移模式：检测到原配置 域名=${OLD_DOMAIN:-无}  端口=${OLD_PORT:-无}"
+    echo "==> 迁移模式：检测到原配置 端口=${OLD_PORT:-无}"
   fi
   rm -rf "$TMP_ENV"
 fi
@@ -621,28 +653,18 @@ fi
 # 交互终端判断：非 TTY（面板/管道执行）时全部使用默认值，避免卡死
 TTY_OUT=/dev/tty
 [ -w /dev/tty ] || TTY_OUT=/dev/stderr
+NON_INTERACTIVE=0
 
 if [ ! -t 0 ]; then
+  NON_INTERACTIVE=1
   echo
   echo "==> 检测到非交互终端，将使用默认配置（如需自定义请用 SSH 终端执行）"
-  DOMAIN="${OLD_DOMAIN:-qmlpars.local}"
   HOME_DIR="/wwwroot/qmlpars"
   PORT="${OLD_PORT:-7081}"
   ADMIN_PWD="admin123456"
+  echo "WARN: 非交互模式使用初始密码 admin123456，安装完成后请立即在后台修改"
 else
   echo
-  if [ "$DATA_MODE" = "1" ] && [ -n "$OLD_DOMAIN" ]; then
-    tui_input "请输入访问域名或服务器IP（回车沿用原配置）" "$OLD_DOMAIN"
-    DOMAIN="${REPLY:-$OLD_DOMAIN}"
-  else
-    tui_input "请输入访问域名或服务器IP（不要带端口，如 qmlpars.example.com 或 1.2.3.4）" ""
-    while [ -z "$DOMAIN" ]; do
-      tui_input "域名/IP 不能为空，请重新输入" ""
-      DOMAIN="$REPLY"
-    done
-  fi
-  echo "==> 访问域名/IP：$DOMAIN"
-
   DEFAULT_HOME="/wwwroot/qmlpars"
   tui_input "请输入安装目录" "$DEFAULT_HOME"
   HOME_DIR="${REPLY:-$DEFAULT_HOME}"
@@ -700,14 +722,13 @@ else
     ADMIN_PWD2="$ADMIN_PWD"
   done
 fi
-step_done "交互设置（域名 / 安装目录 / 端口 / 管理员密码）"
+step_done "交互设置（安装目录 / 端口 / 管理员密码）"
 
 echo "==> 安装目录：$HOME_DIR"
-echo "==> 访问地址标识：$DOMAIN"
 echo "==> 内部监听端口：$PORT"
 
 ###########################################################
-# 阶段 3/11：解压安装包到安装目录
+# 阶段 3/10：解压安装包到安装目录
 # 功能    ：优先用同目录 qmlpars.tar.gz（本地），其次同目录源码，最后联网下载
 # 出错排查：tar 包缺失/损坏 -> 检查同目录是否有 qmlpars.tar.gz
 #           权限不足 -> 用 root 执行本脚本
@@ -792,33 +813,28 @@ if [ ! -f "$SRC_DIR/.env" ]; then
 fi
 chmod 600 "$SRC_DIR/.env" 2>/dev/null || true
 
-# 把域名、端口写入 .env
+# 把端口写入 .env；BASE_URL 不在安装时写死，统一由后台「系统设置」填写
 set_env() {
   local key="$1" val="$2"
-  # 用 | 作 sed 分隔符：避免用户输入的密码/域名含 # 时 sed 命令 garbled
+  # 用 | 作 sed 分隔符：避免用户输入含 # 时 sed 命令 garbled
   if grep -q "^${key}=" "$SRC_DIR/.env" 2>/dev/null; then
     sed -i "s|^${key}=.*|${key}=${val}|" "$SRC_DIR/.env"
   else
     echo "${key}=${val}" >> "$SRC_DIR/.env"
   fi
 }
-set_env BASE_URL "https://$DOMAIN"
 set_env PORT "$PORT"
 set_env ADMIN_USERNAME "admin"
 
 ###########################################################
-# 阶段 4/11：安装 Node.js（≥ 18，脚本内置 22）
-# 功能    ：系统无 node 或版本 <18 时自动安装（nodesource 官方源）
-# 安卓 APP 打包硬性要求：Node.js ≥ 18（Capacitor 6 要求）
+# 阶段 4/10：安装 Node.js（≥ 18，脚本内置 22）
+# 功能    ：系统无 node 或版本 <22.5 时自动安装（nodesource 官方源）
+# 项目硬性要求：Node.js ≥ 22.5（db.js 使用内置 node:sqlite）
 # 出错排查：安装失败 -> 检查网络是否能访问 nodesource.com
 ###########################################################
-step_start "安装 Node.js（≥ 18，脚本内置 22）"
+step_start "安装 Node.js（≥ 22.5，脚本内置 22.x 最新版）"
 need_node=0
-if ! command -v node >/dev/null 2>&1; then need_node=1
-else
-  NODE_VER="$(node -v | sed 's/v//;s/\..*//')"
-  [ "$NODE_VER" -lt 18 ] && need_node=1
-fi
+node_version_ok || need_node=1
 if [ "$need_node" -eq 1 ]; then
   echo "==> 安装 Node.js 22 ..."
   case "$PKG_MGR" in
@@ -851,7 +867,7 @@ NODE_BIN="$(command -v node)"
 [ -z "$NODE_BIN" ] && NODE_BIN="/usr/local/bin/node"
 
 ###########################################################
-# 阶段 5/11：安装 npm 依赖（务必在生成密码哈希之前）
+# 阶段 5/10：安装 npm 依赖（务必在生成密码哈希之前）
 # 功能    ：先装编译工具（better-sqlite3 需本地编译），再 npm install
 # 出错排查：npm install 失败 -> 看上方错误，检查网络 / 编译环境（g++/make/python3）
 ###########################################################
@@ -905,10 +921,20 @@ for dep in sharp qr-image express; do
   fi
 done
 echo "   关键依赖均已就位：sharp / qr-image / express"
+
+echo "==> 安装 PM2（非 systemd 环境的启动/守护依赖）..."
+if ! command -v pm2 >/dev/null 2>&1; then
+  npm install -g pm2 --registry="$NPM_REGISTRY" >/dev/null 2>&1 || npm install -g pm2 >/dev/null 2>&1 || true
+fi
+if command -v pm2 >/dev/null 2>&1; then
+  echo "   PM2 已就绪：$(pm2 -v)"
+else
+  echo "   WARN: PM2 安装失败；非 systemd 环境将无法使用 start.sh 启动"
+fi
 step_done "安装编译依赖与 npm 依赖"
 
 ###########################################################
-# 阶段 6/11：设置管理员密码（生成哈希写入 .env）
+# 阶段 6/10：设置管理员密码（生成哈希写入 .env）
 # 功能    ：用 auth.js 的 hashPassword 生成哈希，防空校验 + 最多重试 3 次
 # 出错排查：提示"无法生成密码哈希" -> 检查 node 可执行、auth.js 存在
 ###########################################################
@@ -931,7 +957,7 @@ echo "==> 管理员密码已设置（登录 /admin 使用你刚才输入的密�
 step_done "设置管理员密码"
 
 ###########################################################
-# 阶段 7/11：安装 qm 命令行控制面板
+# 阶段 7/10：安装 qm 命令行控制面板
 # 功能    ：把 qm 脚本装到 /usr/local/bin/qm，注入安装目录
 # 出错排查：提示"未找到 qm 脚本" -> 检查 tar 包内是否含 qm 文件
 ###########################################################
@@ -952,16 +978,21 @@ fi
 step_done "安装 qm 命令行控制面板"
 
 ###########################################################
-# 阶段 8/11：注册 systemd 服务并启动后端
+# 阶段 8/10：注册 systemd 服务并启动后端
 # 功能    ：写入 qmlpars.service，设置开机自启，用 env -i 隔离环境启动
 # 出错排查：启动失败 -> journalctl -u qmlpars -n 50 查看日志
 #           确认 node 路径正确、node_modules 已装
 ###########################################################
 step_start "注册系统服务并启动后端"
 SERVICE_NAME="qmlpars"
-if [ ! -d /run/systemd/system ] && ! command -v systemctl >/dev/null 2>&1; then
-  echo "!! 未检测到 systemd，无法注册系统服务。"
-  echo "   请手动运行启动脚本： bash $SRC_DIR/start.sh"
+
+if [ ! -d /run/systemd/system ] || ! command -v systemctl >/dev/null 2>&1; then
+  echo "==> 未检测到可用的 systemd，使用 PM2 启动后端"
+  if command -v pm2 >/dev/null 2>&1; then
+    bash "$SRC_DIR/start.sh" || echo "   WARN: start.sh 启动失败，请稍后手动执行 bash $SRC_DIR/start.sh"
+  else
+    echo "   WARN: PM2 未安装，请手动安装后执行 bash $SRC_DIR/start.sh"
+  fi
 else
   echo "==> 写入 /etc/systemd/system/${SERVICE_NAME}.service"
   cat > /etc/systemd/system/${SERVICE_NAME}.service <<EOF
@@ -997,135 +1028,34 @@ EOF
 fi
 step_done "注册系统服务并启动后端"
 
-# 阶段 8.5/11：安卓构建链（函数定义见下方「install_android_chain」）
+# 阶段 8.5/10：安卓构建链（函数定义见下方「install_android_chain」）
 install_android_chain
 
-###########################################################
-# 阶段 9/11：安装 nginx 并配置 HTTPS / 证书自动续期
-# 功能    ：配置反向代理；域名模式自动申请 Let's Encrypt 证书，
-#           启用 certbot.timer + 每日 cron 兜底续期；IP 模式仅 HTTP
-# 出错排查：证书申请失败 -> 域名需先解析到本机、80 端口需对外开放
-#           nginx 配置错误 -> nginx -t 查看，配置在 /etc/nginx/conf.d/qmlpars.conf
-###########################################################
-step_start "安装 nginx 并配置 HTTPS / 证书续期"
-echo "==> 安装 nginx / certbot ..."
-case "$PKG_MGR" in
-  apt)
-    export DEBIAN_FRONTEND=noninteractive
-    $PKG_UPDATE
-    $PKG_INSTALL nginx certbot python3-certbot-nginx
-    ;;
-  dnf|yum)
-    if [ "$NEED_EPEL" -eq 1 ]; then
-      $PKG_INSTALL epel-release
-      $PKG_UPDATE 2>/dev/null || true
-    fi
-    $PKG_INSTALL nginx certbot python3-certbot-nginx
-    ;;
-  zypper)
-    $PKG_INSTALL nginx certbot
-    ;;
-  pacman)
-    $PKG_INSTALL nginx certbot
-    ;;
-  apk)
-    $PKG_INSTALL nginx certbot
-    ;;
-esac
-
-if echo "$DOMAIN" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
-  IS_IP=1
-else
-  IS_IP=0
-fi
-
-NGINX_CONF="/etc/nginx/conf.d/${SERVICE_NAME}.conf"
-
-# 先写 http 反代配置（证书申请依赖 80 端口可达）
-cat > "$NGINX_CONF" <<EOF
-server {
-    listen 80;
-    server_name ${DOMAIN};
-    location / {
-        proxy_pass http://127.0.0.1:${PORT};
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-        client_max_body_size 15m;
-    }
-}
-EOF
-
-nginx -t && systemctl reload nginx || systemctl restart nginx
-
-if [ "$IS_IP" -eq 1 ]; then
-  echo "==> 检测到 IP 模式：仅 HTTP 反代，不申请证书"
-  echo "    如需 HTTPS，可将证书放到 /etc/ssl/qmlpars/ 后手动修改 $NGINX_CONF"
-  # IS-14：IP 模式无证书，BASE_URL 必须为 http，否则后台显示 https://IP 导致 SSL 错误
-  set_env BASE_URL "http://$DOMAIN"
-else
-  echo "==> 域名模式：尝试自动申请 Let's Encrypt 证书"
-  CUSTOM_CRT="/etc/ssl/qmlpars/fullchain.pem"
-  CUSTOM_KEY="/etc/ssl/qmlpars/privkey.pem"
-  if [ -f "$CUSTOM_CRT" ] && [ -f "$CUSTOM_KEY" ]; then
-    echo "==> 检测到自定义证书，使用自定义证书配置 HTTPS"
-    cat > "$NGINX_CONF" <<EOF
-server {
-    listen 80;
-    server_name ${DOMAIN};
-    return 301 https://\$host\$request_uri;
-}
-server {
-    listen 443 ssl;
-    server_name ${DOMAIN};
-    ssl_certificate $CUSTOM_CRT;
-    ssl_certificate_key $CUSTOM_KEY;
-    location / {
-        proxy_pass http://127.0.0.1:${PORT};
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-        client_max_body_size 15m;
-    }
-}
-EOF
-  else
-    # 邮箱用主域名（取最后两段），避免 admin@三级/四级子域名被邮件服务商判 spam
-    CERT_EMAIL="admin@$(echo "$DOMAIN" | awk -F. '{n=NF; print $(n-1)"."$n}')"
-    if certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$CERT_EMAIL" --redirect; then
-      echo "==> Let's Encrypt 证书申请成功 ✓"
-    else
-      echo "!! 自动申请失败（可能域名未解析到本机 / 80端口未开放）。已保留 HTTP 反代，可稍后手动执行："
-      echo "   certbot --nginx -d $DOMAIN"
-    fi
-  fi
-
-  # 配置证书自动续期（certbot 自带 timer，这里再显式确保并加入兜底 cron）
-  echo "==> 配置证书自动续期 ..."
-  systemctl enable certbot.timer 2>/dev/null || true
-  systemctl start certbot.timer 2>/dev/null || true
-  # 兜底：crontab 每日尝试续期（certbot 仅在临近到期时才真正更新）
-  # 先尾加空行，避免与用户已有最后一条 crontab 粘连导致失效（IS-12）
-  ( crontab -l 2>/dev/null | grep -v 'certbot renew'; echo; echo "0 3 * * * certbot renew --quiet --nginx && systemctl reload nginx" ) | crontab -
-  echo "==> 证书续期已配置（certbot.timer + 每日 3:00 cron 兜底）"
-fi
-
-nginx -t && systemctl reload nginx || systemctl restart nginx
-step_done "安装 nginx 并配置 HTTPS / 证书续期"
-
-# 探测最终访问协议（有证书则为 https）
-PROTO="http"
-if [ "$IS_IP" -eq 0 ] && [ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]; then
-  PROTO="https"
-fi
+# 域名、反向代理与 HTTPS 证书不在安装脚本内处理：
+# - 对外访问地址：安装后到后台「系统设置」填写 BASE_URL
+# - 反向代理/HTTPS：用后台「域名证书」面板或群晖 DSM 反向代理等外部能力配置
+# 安装脚本只保证服务本体在任何系统上都装好、能启动。
 
 ###########################################################
-# 阶段 10/11：生成安装信息中文面板
+# 阶段 9/10：生成安装信息中文面板
 # 功能    ：汇总显示访问地址 / 账号 / 端口 / 目录等关键信息
 ###########################################################
 step_start "生成安装信息面板"
+
+detect_server_ip() {
+  local ip=""
+  if command -v hostname >/dev/null 2>&1; then
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  fi
+  if [ -z "$ip" ] && command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 addr show scope global 2>/dev/null | awk '/inet / {split($2,a,"/"); print a[1]; exit}')"
+  fi
+  [ -z "$ip" ] && ip="127.0.0.1"
+  echo "$ip"
+}
+SERVER_IP="$(detect_server_ip)"
+BASE_HINT="http://${SERVER_IP}:${PORT}"
+
 echo ""
 echo "============================================================"
 echo "  QianMing 车牌识别系统 安装完成"
@@ -1133,21 +1063,26 @@ if [ "$DATA_MODE" = "1" ]; then
   echo "  （迁移模式：原有数据与配置已导入）"
 fi
 echo "============================================================"
-echo "  引导页     : ${PROTO}://${DOMAIN}/"
-echo "  前台识别页 : ${PROTO}://${DOMAIN}/cpsb"
-echo "  后台管理   : ${PROTO}://${DOMAIN}/admin"
+echo "  引导页     : ${BASE_HINT}/"
+echo "  前台识别页 : ${BASE_HINT}/cpsb"
+echo "  后台管理   : ${BASE_HINT}/admin"
 echo "  管理员账号 : admin"
-echo "  管理员密码 : (你安装时设置的密码，本处不显示)"
+if [ "$NON_INTERACTIVE" = "1" ]; then
+  echo "  管理员密码 : ${ADMIN_PWD}（非交互安装默认值，请登录后立即修改）"
+else
+  echo "  管理员密码 : (你安装时设置的密码，本处不显示)"
+fi
 echo "  监听端口   : ${PORT}"
 echo "  安装目录   : ${SRC_DIR}"
 echo "  数据目录   : ${SRC_DIR}/data"
 echo ""
-echo "  后端日志   : journalctl -u ${SERVICE_NAME} -f"
-echo "  nginx 日志 : tail -f /var/log/nginx/access.log"
+echo "  对外域名   : 请在后台「系统设置」填写 BASE_URL"
+echo "  反向代理   : 如需域名/HTTPS，请在后台「域名证书」或 DSM 反向代理中配置"
+echo "  后端日志   : systemd 环境用 journalctl -u ${SERVICE_NAME} -f"
 echo "  管理命令   : 终端输入 qm 打开控制面板"
 echo "              （改密码 / 改端口 / 重启服务等）"
 echo "============================================================"
-echo " 提示：车牌识别需在后台「系统设置」填写百度或腾讯 OCR 密钥后方可使用。"
+echo " 提示：请先登录后台填写系统域名与百度/腾讯 OCR 密钥，车牌识别方可使用。"
 echo ""
 step_done "生成安装信息面板"
 step_finish

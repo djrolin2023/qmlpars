@@ -53,7 +53,7 @@ if [ ! -f .env ]; then
 DOMAIN=${_DOMAIN}
 QMLPARS_ADMIN_PASSWORD=${_PWD}
 INTERNAL_PORT=7081
-APP_TAG=v1.1.15
+APP_TAG=v1.1.38
 NPM_REGISTRY=https://registry.npmmirror.com
 EOF
   chmod 600 .env
@@ -91,11 +91,12 @@ grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' <(grep '^DOMAIN=' .env | cut -d= -f2) |
 ADDR="${PROTO}://$(grep '^DOMAIN=' .env | cut -d= -f2)/"
 
 echo
+ADMIN_USER="$(sed -n 's/^QMLPARS_ADMIN_USER=//p' .env | head -1)"; ADMIN_USER="${ADMIN_USER:-admin}"
 echo "============================================================"
 echo " 🎉 乾明车牌识别 · Docker 版部署完成"
 echo "============================================================"
 echo "   引导页     : ${ADDR}"
-echo "   后台管理   : ${ADDR}admin  （用户名: $(grep '^QMLPARS_ADMIN_USER' .env | cut -d= -f2)）"
+echo "   后台管理   : ${ADDR}admin  （用户名: ${ADMIN_USER}）"
 echo "   日常管理   : docker exec -it qmlpars qm"
-echo "   升级       : docker compose pull && docker compose up -d"
+echo "   升级       : docker compose --profile runtime up -d --build"
 echo "============================================================"

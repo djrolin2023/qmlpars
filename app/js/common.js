@@ -145,7 +145,8 @@ function saveServerUrl(){
     if(!/^https?:\/\//.test(v)){ alert('地址必须以 http:// 或 https:// 开头'); return; }
     localStorage.setItem('user_server_url', v);
     alert('已保存。APP 将自动使用新地址登录。');
-    // 立即生效：更新当前页的 API
+    // 立即生效：同步更新当前页缓存的 API 与全局配置
+    API = v;
     window.__API_BASE__ = v;
     if(window.APP_CONFIG) window.APP_CONFIG.serverUrl = v;
   }catch(_){}

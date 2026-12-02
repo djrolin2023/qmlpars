@@ -4,7 +4,7 @@ function initSettings() {
 
   // 字段分类（与后端 SETTING_FIELDS 对应）
   const GROUPS = {
-    site: ['COMPANY_NAME'],
+    site: ['BASE_URL', 'COMPANY_NAME'],
     icp: ['ICP_NO', 'POLICE_NO'],
     img: ['LOGO_URL', 'LOGO_ICON_URL', 'LOGO_HORIZONTAL_URL', 'LOGO_VERTICAL_URL'],
     ocr: ['BAIDU_API_KEY', 'BAIDU_SECRET_KEY', 'TENCENT_SECRET_ID', 'TENCENT_SECRET_KEY',
@@ -13,6 +13,7 @@ function initSettings() {
           'CUSTOM_OCR_URL', 'CUSTOM_OCR_METHOD', 'CUSTOM_OCR_HEADERS', 'CUSTOM_OCR_BODY_TEMPLATE', 'CUSTOM_OCR_PLATE_FIELD', 'CUSTOM_OCR_CONFIDENCE_FIELD', 'CUSTOM_OCR_COLOR_FIELD']
   }
   const LABELS = {
+    BASE_URL: '系统对外地址（BASE_URL）',
     COMPANY_NAME: '公司名称',
     ICP_NO: 'ICP 备案号',
     POLICE_NO: '公安备案号',
@@ -41,6 +42,7 @@ function initSettings() {
     CUSTOM_OCR_COLOR_FIELD: '自定义 OCR 颜色字段'
   }
   const PLACEHOLDERS = {
+    BASE_URL: 'https://car.example.com（APP 打包自动读取此地址）',
     COMPANY_NAME: '如：乾明车牌识别系统 / XX公司',
     ICP_NO: '如：粤ICP备XXXXXXXX号',
     POLICE_NO: '如：粤公网安备XXXXXXXX号',
@@ -215,9 +217,15 @@ function initSettings() {
         <input type="password" data-key="${key}" data-secret="1" data-masked="${masked ? 1 : 0}" value="${escapeAttr(s.value)}" placeholder="${ph}" autocomplete="new-password">
         <button type="button" class="ocr-eye" data-eye="${key}" data-show="0" title="显示 / 隐藏" aria-label="显示或隐藏">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path class="eye-open" d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
-            <circle class="eye-open" cx="12" cy="12" r="3"/>
-            <line class="eye-off" x1="3" y1="3" x2="21" y2="21" style="display:none"/>
+            <g class="eye-open">
+              <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </g>
+            <g class="eye-off">
+              <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+              <circle cx="12" cy="12" r="3"/>
+              <line x1="3" y1="3" x2="21" y2="21"/>
+            </g>
           </svg>
         </button>
         <button type="button" class="ocr-clear" data-clear="${key}" title="清空并重填">✕</button>

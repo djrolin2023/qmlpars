@@ -26,13 +26,13 @@ RUN apk add --no-cache --update \
 WORKDIR /app
 
 # 先单独 COPY package-lock + 装依赖（利用 Docker layer cache）
-COPY package.json ./
+COPY package.json package-lock.json ./
 # 国内构建：--build-arg NPM_REGISTRY=https://registry.npmmirror.com 加速
 ARG NPM_REGISTRY=https://registry.npmjs.org/
 RUN --mount=type=cache,target=/root/.npm \
     npm config set registry "$NPM_REGISTRY" \
-    && npm install --omit=dev --no-audit --no-fund \
-    && npm cache clean --force || true
+    && npm ci --omit=dev --no-audit --no-fund \
+    && (npm cache clean --force || true)
 
 # ============================================================
 # 阶段 1 · runtime：基础 + 代码（不含 Android SDK/JDK/Gradle）
@@ -102,12 +102,12 @@ RUN mkdir -p ${ANDROID_SDK_ROOT}/cmdline-tools \
 
 WORKDIR /app
 # npm install（复用 buildx cache）
-COPY package.json ./
+COPY package.json package-lock.json ./
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 RUN --mount=type=cache,target=/root/.npm \
     npm config set registry "$NPM_REGISTRY" \
-    && npm install --omit=dev --no-audit --no-fund \
-    && npm cache clean --force || true
+    && npm ci --omit=dev --no-audit --no-fund \
+    && (npm cache clean --force || true)
 
 # 最终：builder（runtime 相同的代码 + 构建链）
 FROM builder-base AS builder

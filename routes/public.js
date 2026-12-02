@@ -186,8 +186,8 @@ module.exports = function (ctx) {
       const channels = []
       if (config.TENCENT_ENABLED) channels.push(['腾讯OCR', recognizeByTencent])
       if (config.BAIDU_ENABLED) channels.push(['百度OCR', recognizeByBaidu])
-      if (config.ALIYUN_OCR_ENABLED) channels.push(['阿里云OCR', recognizeByAliyun])
-      if (config.HUAWEI_OCR_ENABLED) channels.push(['华为云OCR', recognizeByHuawei])
+      if (config.ALIYUN_ENABLED) channels.push(['阿里云OCR', recognizeByAliyun])
+      if (config.HUAWEI_ENABLED) channels.push(['华为云OCR', recognizeByHuawei])
       if (config.CUSTOM_OCR_ENABLED) channels.push(['自定义OCR', recognizeByCustom])
       if (channels.length === 0) {
         if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (e) {} }
@@ -281,10 +281,11 @@ module.exports = function (ctx) {
   function photoAuthMiddleware(req, res, next) {
     const token = req.query.token || req.headers['x-admin-token'] || req.headers['x-user-token']
     if (!token) return res.status(401).json({ success: false, message: '未登录' })
-    const admin = db.prepare('SELECT 1 FROM admin_sessions WHERE token = ?').get(token)
-    if (admin) return next()
-    const user = db.prepare('SELECT 1 FROM user_sessions WHERE token = ?').get(token)
-    if (user) return next()
+    const now = Date.now()
+    const admin = db.prepare('SELECT expireAt FROM admin_sessions WHERE token = ?').get(token)
+    if (admin && new Date(admin.expireAt).getTime() >= now) return next()
+    const user = db.prepare('SELECT expireAt FROM user_sessions WHERE token = ?').get(token)
+    if (user && new Date(user.expireAt).getTime() >= now) return next()
     return res.status(401).json({ success: false, message: '登录已失效' })
   }
   router.get('/api/vehicles/:id/photo', photoAuthMiddleware, (req, res) => {

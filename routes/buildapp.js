@@ -8,7 +8,9 @@ module.exports = function (ctx) {
   const fsp = require('fs/promises')
   const path = require('path')
   const { execFile, spawn } = require('child_process')
-  const { router, authMiddleware, config } = ctx
+  const { router, roleGate, config } = ctx
+  let sharpLib = null
+  try { sharpLib = require('sharp') } catch (_) {}
 
   const ROOT = ctx.root
   const APP_DIR = path.join(ROOT, 'android-app')
@@ -69,6 +71,18 @@ module.exports = function (ctx) {
   }
   // 版本号校验：推荐 SemVer 三段式（主版本.次版本.修订号），如 1.0.0
   function isValidVersion(v) { return /^\d+\.\d+\.\d+$/.test(String(v || '').trim()) }
+
+  // 统一服务器地址为“根地址”：去掉末尾斜杠，并容忍误填的 /Android 路径
+  function normalizeServerUrl(raw) {
+    return String(raw || '').trim().replace(/\/+$/, '').replace(/\/Android$/i, '')
+  }
+  // 后台经 HTTPS 反向代理访问、但系统 BASE_URL 仍是 http 时自动升级为 https，
+  // 否则 WebView 会加载未配置的 http://域名/Android（404），表现为 APP 打开失败
+  function normalizeBuildServerUrl(raw, req) {
+    let url = normalizeServerUrl(raw)
+    if (/^http:\/\//i.test(url) && req && req.secure) url = 'https://' + url.slice(7)
+    return url
+  }
 
   function haveAndroidSDK() {
     // install.sh 将构建链固定安装到 /opt/android-sdk；后端由 systemd + env -i 启动，
@@ -144,10 +158,20 @@ module.exports = function (ctx) {
     }
   }
 
+  // 收集待打包的 HTML，构建前做格式校验，避免被污染的页面进入 APK
+  async function collectHtmlFiles(dir, out = []) {
+    for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) await collectHtmlFiles(p, out)
+      else if (e.name.toLowerCase().endsWith('.html')) out.push(p)
+    }
+    return out
+  }
+
   // 用 sharp 生成各密度图标/splash
   async function genAssets(iconBuf, splashBuf) {
-    let sharp
-    try { sharp = require('sharp') } catch (e) { return { ok: false, err: '未安装 sharp 依赖' } }
+    const sharp = sharpLib
+    if (!sharp) return { ok: false, err: '未安装 sharp 依赖' }
     const densities = [
       { name: 'mdpi', scale: 1 }, { name: 'hdpi', scale: 1.5 }, { name: 'xhdpi', scale: 2 },
       { name: 'xxhdpi', scale: 3 }, { name: 'xxxhdpi', scale: 4 }
@@ -262,12 +286,13 @@ module.exports = function (ctx) {
   // 写 app-config.js（服务器地址写死）。同时写入 __API_BASE__，二者须一致，
   // 否则前端 API 前缀会回退到 location.origin（capacitor 假域名），导致打包后识别/查询按钮失效。
   async function writeAppConfig(serverUrl, version) {
-    const url = (serverUrl || '').replace(/\/+$/, '')
+    const url = normalizeServerUrl(serverUrl)
     const ver = (version || '').trim()
     const js = 'window.__API_BASE__=' + JSON.stringify(url) + ';\n'
       + 'window.__CHANNEL__=' + JSON.stringify('qmlpars_APP') + ';\n'
       + 'window.APP_CONFIG=' + JSON.stringify({
           serverUrl: url,
+          channel: 'qmlpars_APP',
           buildAt: new Date().toISOString(),
           version: ver || undefined
         }) + ';\n'
@@ -308,20 +333,24 @@ module.exports = function (ctx) {
   }
 
   // 改写 capacitor.config.ts（应用名/包名/启动参数）
-  async function writeCapacitorConfig(appName, appId, splash) {
+  async function writeCapacitorConfig(appName, appId, splash, serverUrl) {
     const bg = (splash && splash.bg) || '#0f172a'
     const dur = (splash && splash.duration) || 3000
     // 关键：server.url 必须指向实际线上地址，让 webview 直接加载远端页面（同源 fetch）。
     // 否则 androidScheme:'https' 下跨域 fetch 在 Android WebView 里会被返回 type=basic + body 不可读 的假响应，
     // 导致 /api/auth/login 等接口始终报"服务器返回异常(200,type=basic,body=<不可读>)"。
     // 副作用：APP 启动需联网；服务器宕了 APP 无法使用（对该业务可接受）。
-    const serverUrl = 'https://jy.wanglin.gd.cn/Android'
+    const baseUrl = normalizeServerUrl(serverUrl)
+    if (!baseUrl) throw new Error('服务器地址不能为空')
+    const androidUrl = baseUrl + '/Android'
+    const cleartext = /^http:\/\//i.test(baseUrl)
     const tpl = `import { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: ${JSON.stringify(appId)},
   appName: ${JSON.stringify(appName)},
   webDir: 'www',
-  server: { androidScheme: 'https', url: ${JSON.stringify(serverUrl)}, cleartext: false },
+  android: { appendUserAgent: 'qmlparsAPP' },
+  server: { androidScheme: 'https', url: ${JSON.stringify(androidUrl)}, cleartext: ${cleartext} },
   plugins: { SplashScreen: { launchShowDuration: ${dur}, backgroundColor: ${JSON.stringify(bg)}, androidScaleType: 'CENTER_CROP' } }
 };
 export default config;
@@ -391,7 +420,7 @@ export default config;
   }
 
   // 读取已保存的打包配置（供前端回填，避免每次重填）。不返回密码等敏感字段。
-  router.get('/api/admin/buildapp/config', authMiddleware, async (req, res) => {
+  router.get('/api/admin/buildapp/config', ...roleGate('admin'), async (req, res) => {
     try {
       const systemBaseUrl = config.BASE_URL || ''
       if (!fs.existsSync(BUILD_CONFIG)) return res.json({ success: true, config: null, systemBaseUrl })
@@ -403,12 +432,12 @@ export default config;
   })
 
   // 保存打包配置（仅持久化填写内容，不触发构建）。用于"下次打开自动回填"
-  router.post('/api/admin/buildapp/config', authMiddleware, ctx.upload.none(), async (req, res) => {
+  router.post('/api/admin/buildapp/config', ...roleGate('admin'), ctx.upload.none(), async (req, res) => {
     try {
       const c = req.body || {}
       const appName = (c.appName || '').trim()
       const appId = (c.appId || '').trim()
-      const serverUrl = (c.serverUrl || '').trim()
+      const serverUrl = normalizeBuildServerUrl(c.serverUrl, req)
       const splashBg = (c.splashBg || '#0f172a').trim()
       const splashDuration = parseInt((c.splashDuration || '3000').trim(), 10) || 3000
       const orientation = (c.orientation || 'portrait').trim()
@@ -428,7 +457,7 @@ export default config;
     }
   })
 
-  router.post('/api/admin/buildapp', authMiddleware,   ctx.upload.fields([
+  router.post('/api/admin/buildapp', ...roleGate('admin'),   ctx.upload.fields([
     { name: 'icon', maxCount: 1 }, { name: 'splash', maxCount: 1 }, { name: 'keystore', maxCount: 1 }
   ]), async (req, res) => {
     if (building) return res.status(409).json({ success: false, message: '已有打包任务进行中，请稍候' })
@@ -437,7 +466,7 @@ export default config;
 
     const appName = (req.body.appName || '乾明车牌识别').trim()
     const appId = (req.body.appId || 'cn.qmlpars.com').trim()
-    const serverUrl = (req.body.serverUrl || '').trim()
+    const serverUrl = normalizeBuildServerUrl(req.body.serverUrl, req)
     if (!serverUrl) return res.status(400).json({ success: false, message: '请填写服务器地址' })
 
     // 新增打包配置项（权限/模块/启动/方向等）
@@ -549,6 +578,14 @@ export default config;
         if (fs.existsSync(path.join(ROOT, 'static', 'images'))) {
           await copyDir(path.join(ROOT, 'static', 'images'), path.join(WWW_DIR, 'static', 'images'))
         }
+        // 校验页面格式：若源文件被意外写入非 HTML 前缀（如 android-plate.html<!DOCTYPE html>），
+        // 直接终止打包，避免生成"打开即白屏/显示乱码"的 APK。
+        for (const html of await collectHtmlFiles(WWW_DIR)) {
+          const head = (await fsp.readFile(html, 'utf8')).slice(0, 64)
+          if (!/^\s*<!doctype html>/i.test(head)) {
+            throw new Error('H5 页面格式异常，已终止打包：' + path.relative(ROOT, html))
+          }
+        }
         // 在入口页与登录页的 <head> 最前注入 app-config.js，确保 js/common.js 读取 __API_BASE__ 前已就绪
         await injectAppConfig(path.join(WWW_DIR, 'index.html'))
         await injectAppConfig(path.join(WWW_DIR, 'login.html'))
@@ -605,7 +642,7 @@ export default config;
         setProgress(45)
 
         log('写入工程配置...')
-        await writeCapacitorConfig(appName, appId, { bg: splashBg, duration: splashDuration })
+        await writeCapacitorConfig(appName, appId, { bg: splashBg, duration: splashDuration }, serverUrl)
         await writeGradleConfig(appId, version)
         await writeManifest(permissions, orientation, immersive)
         log('工程配置已写入')
@@ -659,7 +696,7 @@ export default config;
   })
 
   // 查询构建状态/进度
-  router.get('/api/admin/buildapp/status', authMiddleware, (req, res) => {
+  router.get('/api/admin/buildapp/status', ...roleGate('admin'), (req, res) => {
     res.json({ success: true, data: { building, last: lastBuild } })
   })
 
@@ -760,7 +797,7 @@ export default config;
       // 1) 生成二维码 PNG 缓冲（纠错 H，容错约 30%，足以容纳中心图标）
       const qrPng = await new Promise((resolve, reject) => {
         const chunks = []
-        const png = qr.image(url, { type: 'png', size: size / 25, margin: 1, errorCorrectionLevel: 'H' })
+        const png = qr.image(url, { type: 'png', size: Math.max(1, Math.round(size / 25)), margin: 1, errorCorrectionLevel: 'H' })
         png.on('data', c => chunks.push(c))
         png.on('end', () => resolve(Buffer.concat(chunks)))
         png.on('error', reject)
@@ -770,19 +807,20 @@ export default config;
       let outPng = qrPng
       if (logoBuf) {
         try {
-          const meta = await sharp(qrPng).metadata()
+          if (!sharpLib) throw new Error('sharp unavailable')
+          const meta = await sharpLib(qrPng).metadata()
           const qrW = meta.width, qrH = meta.height
           const iconSize = Math.round(Math.min(qrW, qrH) * 0.22) // 中心图标约占 22%
           const pad = Math.round(iconSize * 0.16)                 // 图标外留白边
           const box = iconSize + pad * 2
-          const icon = await sharp(logoBuf)
+          const icon = await sharpLib(logoBuf)
             .resize(iconSize, iconSize, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
             .png()
             .toBuffer()
-          const whiteBg = await sharp({
+          const whiteBg = await sharpLib({
             create: { width: box, height: box, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } }
           }).composite([{ input: icon, gravity: 'center' }]).png().toBuffer()
-          outPng = await sharp(qrPng)
+          outPng = await sharpLib(qrPng)
             .composite([{ input: whiteBg, left: Math.round((qrW - box) / 2), top: Math.round((qrH - box) / 2) }])
             .png()
             .toBuffer()
@@ -797,7 +835,7 @@ export default config;
   })
 
   // 下载 APK（仅管理员）
-  router.get('/api/admin/buildapp/download', authMiddleware, (req, res) => {
+  router.get('/api/admin/buildapp/download', ...roleGate('admin'), (req, res) => {
     if (!lastBuild || lastBuild.status !== 'success' || !lastBuild.outPath) {
       return res.status(404).json({ success: false, message: '尚无可用 APK' })
     }
@@ -805,7 +843,7 @@ export default config;
   })
 
   // 历史安装包列表（仅管理员）：返回 app/downloads 目录下所有 APK
-  router.get('/api/admin/buildapp/apks', authMiddleware, (req, res) => {
+  router.get('/api/admin/buildapp/apks', ...roleGate('admin'), (req, res) => {
     try {
       if (!fs.existsSync(APP_OUT_DIR)) return res.json({ success: true, data: [] })
       const list = fs.readdirSync(APP_OUT_DIR)
@@ -829,7 +867,7 @@ export default config;
   })
 
   // 下载指定历史安装包（仅管理员），路径穿越防护
-  router.get('/api/admin/buildapp/apks/:name', authMiddleware, (req, res) => {
+  router.get('/api/admin/buildapp/apks/:name', ...roleGate('admin'), (req, res) => {
     const name = path.basename(req.params.name) // 防目录穿越
     const filePath = path.join(APP_OUT_DIR, name)
     if (!fs.existsSync(filePath) || !name.toLowerCase().endsWith('.apk')) {
@@ -849,7 +887,7 @@ export default config;
   })
 
   // 删除指定历史安装包（仅管理员），同步删除服务器文件；防目录穿越
-  router.delete('/api/admin/buildapp/apks/:name', authMiddleware, (req, res) => {
+  router.delete('/api/admin/buildapp/apks/:name', ...roleGate('admin'), (req, res) => {
     const name = path.basename(req.params.name) // 防目录穿越
     const filePath = path.join(APP_OUT_DIR, name)
     if (!name.toLowerCase().endsWith('.apk') || !fs.existsSync(filePath)) {
@@ -871,7 +909,7 @@ export default config;
   })
 
   // 下载当前签名证书（仅管理员）。首次访问若证书不存在会先自动生成
-  router.get('/api/admin/buildapp/keystore', authMiddleware, async (req, res) => {
+  router.get('/api/admin/buildapp/keystore', ...roleGate('admin'), async (req, res) => {
     try {
       const pass = ctx.config.dbGet('BUILD_KEYSTORE_PASS') || 'Qm@2026!Sign#K3y'
       const alias = ctx.config.dbGet('BUILD_KEYSTORE_ALIAS') || 'qianming'
@@ -886,7 +924,7 @@ export default config;
   })
 
   // 一键生成自签名证书（仅管理员）。可指定别名/密码；未提供密码时随机生成（不再使用固定默认值）
-  router.post('/api/admin/buildapp/keystore/generate', authMiddleware, async (req, res) => {
+  router.post('/api/admin/buildapp/keystore/generate', ...roleGate('admin'), async (req, res) => {
     try {
       const alias = (req.body.alias || 'qianming').trim()
       // 不回退到固定明文密码：未提供则随机生成，避免开源仓库泄露可复用口令

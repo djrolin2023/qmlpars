@@ -7,7 +7,7 @@ module.exports = function (ctx) {
   const fs = require('fs')
   const path = require('path')
   const { execFileSync } = require('child_process')
-  const { router, authMiddleware } = ctx
+  const { router, roleGate } = ctx
   const { DB_PATH } = require('./common')
 
   const ROOT = __dirname.replace(/[/\\]routes$/, '')
@@ -99,7 +99,7 @@ module.exports = function (ctx) {
   }
 
   // ---------- 检测是否有更新 ----------
-  router.get('/api/admin/upgrade/check', authMiddleware, (req, res) => {
+  router.get('/api/admin/upgrade/check', ...roleGate('admin'), (req, res) => {
     const local = readLocalVersion()
     let result = {
       success: true,
@@ -138,7 +138,7 @@ module.exports = function (ctx) {
   })
 
   // ---------- 执行升级 ----------
-  router.post('/api/admin/upgrade/do', authMiddleware, async (req, res) => {
+  router.post('/api/admin/upgrade/do', ...roleGate('admin'), async (req, res) => {
     // 先尝试 stash + pull；若已是最新则直接返回
     try {
       ensureRemotes()

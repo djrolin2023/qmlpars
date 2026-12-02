@@ -1,7 +1,26 @@
 {
-  "version": "1.1.36",
-  "updatedAt": "2026-11-30",
+  "version": "1.1.38",
+  "updatedAt": "2026-12-02",
   "changelog": [
+    {
+      "version": "1.1.38",
+      "date": "2026-12-02",
+      "changes": [
+        "修复：APP 独占入口 /Android/ 的浏览器访问提示改为「警告：非法进入，请在APP内进行操作。」",
+        "增强：APP WebView 注入 qmlparsAPP User-Agent 标记，便于精确区分 APP 与浏览器访问",
+        "增强：APP 页面增加可见 JS 错误提示，出现脚本异常时不再只显示黑屏"
+      ]
+    },
+    {
+      "version": "1.1.37",
+      "date": "2026-12-02",
+      "changes": [
+        "修复：APP 打包后无法打开——Capacitor 启动地址不再硬编码失效域名，改为使用打包页填写的服务器地址并自动拼接 /Android",
+        "修复：后台经 HTTPS 访问而系统 BASE_URL 为 HTTP 时，APP 地址自动升级为 HTTPS，避免载入 404 页面",
+        "修复：APP 登录页首行被意外写入 android-plate.html 导致页面损坏，并补充 app-config.js 加载顺序",
+        "增强：打包前校验 H5 页面格式，发现损坏页面立即终止，避免再次生成无法打开的 APK"
+      ]
+    },
     {
       "version": "1.1.36",
       "date": "2026-11-30",

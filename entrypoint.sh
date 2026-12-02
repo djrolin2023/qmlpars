@@ -41,7 +41,10 @@ else
   PROTO='https'
 fi
 _set_env PORT "$INTERNAL_PORT"
-_set_env BASE_URL "${PROTO}://${DOMAIN}"
+# BASE_URL 优先保留用户配置（后台系统设置也可修改），仅在未配置时写入默认值
+if ! grep -Eq '^BASE_URL=.+' /app/.env 2>/dev/null; then
+  _set_env BASE_URL "${PROTO}://${DOMAIN}"
+fi
 
 # 4) 健康检查辅助脚本（可选）：生成 /tmp/qmlpars-ready（给 compose healthcheck）
 echo "listening on port: ${INTERNAL_PORT}" > /tmp/qmlpars-health.txt

@@ -726,10 +726,13 @@ module.exports = function (ctx) {
     const name = String((req.body && req.body.name) || '').trim()
     const phone = String((req.body && req.body.phone) || '').trim()
     const remark = String((req.body && req.body.remark) || '').trim()
-    // 角色：仅允许 admin/manager 创建用户时指定，普通用户不可越权；缺省为 user
+    // 角色：仅允许 admin 创建 admin/manager；manager 只能创建 user，避免越权
     let role = String((req.body && req.body.role) || 'user').trim()
     if (role !== 'admin' && role !== 'manager' && role !== 'user') role = 'user'
     if (!username) return res.status(400).json({ success: false, message: '账号不能为空' })
+    if (username === config.ADMIN_USERNAME) return res.status(409).json({ success: false, message: '该账号为内置管理员保留名，不能使用' })
+    if (role === 'admin' && req.admin.role !== 'admin') return res.status(403).json({ success: false, message: '仅超级管理员可创建管理员账号' })
+    if (role === 'manager' && req.admin.role !== 'admin') return res.status(403).json({ success: false, message: '仅超级管理员可创建管理员账号' })
     if (!/^[a-zA-Z0-9_\u4e00-\u9fa5]{2,20}$/.test(username)) return res.status(400).json({ success: false, message: '账号限 2-20 位字母/数字/中文/下划线' })
     if (password.length < 6) return res.status(400).json({ success: false, message: '初始密码至少 6 位' })
     if (phone && !/^1[3-9]\d{9}$/.test(phone)) return res.status(400).json({ success: false, message: '手机号格式不正确' })
@@ -752,6 +755,7 @@ module.exports = function (ctx) {
     const password = String((req.body && req.body.password) || '')
     let role = String((req.body && req.body.role) || u.role).trim()
     if (role !== 'admin' && role !== 'manager' && role !== 'user') role = u.role
+    if ((role === 'admin' || role === 'manager') && req.admin.role !== 'admin') return res.status(403).json({ success: false, message: '仅超级管理员可授予管理角色' })
     if (phone && !/^1[3-9]\d{9}$/.test(phone)) return res.status(400).json({ success: false, message: '手机号格式不正确' })
     if (password && password.length < 6) return res.status(400).json({ success: false, message: '新密码至少 6 位' })
     db.prepare('UPDATE users SET name = ?, phone = ?, remark = ?, role = ?, updatedAt = ? WHERE id = ?')
@@ -793,6 +797,7 @@ module.exports = function (ctx) {
 
   // 8. 系统设置
   const SETTING_FIELDS = [
+    { key: 'BASE_URL', label: '系统对外地址（BASE_URL）', placeholder: 'https://car.example.com', secret: false },
     { key: 'BAIDU_API_KEY', label: '百度 OCR API Key', placeholder: '', secret: true },
     { key: 'BAIDU_SECRET_KEY', label: '百度 OCR Secret Key', placeholder: '', secret: true },
     { key: 'TENCENT_SECRET_ID', label: '腾讯云 SecretId', placeholder: '', secret: true },

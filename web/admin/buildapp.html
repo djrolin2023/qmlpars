@@ -242,7 +242,7 @@
           <div class="form-row">
             <label>服务器地址（域名）<span class="req">*</span></label>
             <input type="text" id="serverUrl" placeholder="https://你的域名" value="">
-            <div class="hint">默认自动取系统设置中的当前域名（BASE_URL），可手动修改；仅填写域名根地址，例如 https://your.domain，<b>不要</b>带 /cpsb 等路径；http/https/IP/域名均可</div>
+            <div class="hint">默认自动取系统设置中的当前域名（BASE_URL），可手动修改；仅填写域名根地址，例如 https://your.domain，<b>不要</b>带 /cpsb 等路径。<b>摄像头识别必须使用 HTTPS</b>，HTTP 地址打包后无法调用摄像头。</div>
           </div>
           <div class="panel-nav">
             <button class="btn ghost" data-prev hidden>← 上一步</button>
@@ -890,7 +890,7 @@
         if (last.status === 'success') {
           if (used && polling) clearInterval(polling)
           setProgressUI(100, '构建完成'); setStatus('success', '构建成功')
-          if (last.outName) { dlLink.href = API + '/api/admin/buildapp/download'; dlLink.classList.add('show') }
+          if (last.outName) { dlLink.href = API + '/api/buildapp/download/' + encodeURIComponent(last.outName); dlLink.classList.add('show') }
           loadApks(); buildBtn.disabled = false
         } else if (last.status === 'failed') {
           if (used && polling) clearInterval(polling)
@@ -940,7 +940,7 @@
               '<td style="padding:9px 6px;color:#94a3b8;">' + formatSize(a.size) + '</td>' +
               '<td style="padding:9px 6px;color:#94a3b8;">' + fmtTime(a.builtAt) + '</td>' +
               '<td style="padding:9px 6px;text-align:right;white-space:nowrap;">' +
-                '<a href="' + API + '/api/admin/buildapp/apks/' + encodeURIComponent(a.name) +
+                '<a href="' + API + '/api/buildapp/download/' + encodeURIComponent(a.name) +
                 '" target="_blank" style="color:#1890ff;text-decoration:none;margin-right:12px;">下载 ↓</a>' +
                 '<a href="javascript:void(0)" data-del="' + encodeURIComponent(a.name) +
                 '" style="color:#ff7875;text-decoration:none;">删除</a>' +

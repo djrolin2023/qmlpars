@@ -393,12 +393,13 @@ module.exports = function (ctx) {
         const src = dbPath + suffix
         if (fs.existsSync(src)) fs.renameSync(src, path.join(trash, 'vehicles.db' + suffix))
       }
-      if (fs.existsSync(ctx.uploadDir)) fs.renameSync(ctx.uploadDir, path.join(trash, 'uploads'))
-      if (fs.existsSync(ctx.ASSETS_DIR)) fs.renameSync(ctx.ASSETS_DIR, path.join(trash, 'assets'))
-      fs.copyFileSync(newDb, dbPath)
       const newUploads = path.join(work, 'uploads')
-      if (fs.existsSync(newUploads)) copyDirRecursive(newUploads, ctx.uploadDir)
       const newAssets = path.join(work, 'assets')
+      // 备份包不含附件时保留当前 uploads/assets，避免恢复普通数据备份后照片丢失
+      if (fs.existsSync(newUploads) && fs.existsSync(ctx.uploadDir)) fs.renameSync(ctx.uploadDir, path.join(trash, 'uploads'))
+      if (fs.existsSync(newAssets) && fs.existsSync(ctx.ASSETS_DIR)) fs.renameSync(ctx.ASSETS_DIR, path.join(trash, 'assets'))
+      fs.copyFileSync(newDb, dbPath)
+      if (fs.existsSync(newUploads)) copyDirRecursive(newUploads, ctx.uploadDir)
       if (fs.existsSync(newAssets)) copyDirRecursive(newAssets, ctx.ASSETS_DIR)
       fs.rmSync(work, { recursive: true, force: true })
       if (uploadTmp) { try { fs.unlinkSync(uploadTmp) } catch (e) {} }

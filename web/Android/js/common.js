@@ -173,7 +173,10 @@ async function applyFavicon(){
 function goLogin(){
   setUserToken('');
   try { localStorage.removeItem('guard_auto_login'); } catch(_){}
-  location.replace('login.html?redirect=' + encodeURIComponent(location.pathname + location.search));
+  const target = 'login.html?redirect=' + encodeURIComponent(location.pathname + location.search);
+  // iframe 内登录失效时跳顶层，避免登录页被嵌进车辆页形成套娃
+  if (window.top && window.top !== window.self) window.top.location.replace(target)
+  else location.replace(target)
 }
 
 /* 登录态校验：带 token 且后端 /api/auth/me 有效才返回 true（带超时兜底，避免无限 pending） */

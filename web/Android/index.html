@@ -39,6 +39,22 @@
 </head>
 <body>
   <div id="auth-loading" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg,#0f1620);z-index:999;color:var(--muted,#9fb0c0);font-size:14px">正在校验登录…</div>
+  <div id="appErrorBox" style="display:none;position:fixed;left:12px;right:12px;bottom:80px;z-index:1000;background:rgba(120,20,20,.94);color:#fff;padding:12px 14px;border-radius:10px;font:12px/1.5 monospace;word-break:break-all"></div>
+  <script>
+  (function(){
+    var box=null;
+    function show(msg){
+      try{
+        box=box||document.getElementById('appErrorBox');
+        if(!box) return;
+        box.style.display='block';
+        box.textContent='页面错误：'+msg;
+      }catch(_){}
+    }
+    window.addEventListener('error', function(e){ show((e&&e.message)||'unknown error'); });
+    window.addEventListener('unhandledrejection', function(e){ show('Promise: '+((e&&e.reason&&e.reason.message)||(e&&e.reason)||'unknown rejection')); });
+  })();
+  </script>
 
   <div class="app-shell">
     <!-- 固定页头 -->
@@ -96,15 +112,15 @@
 
     (async function(){
       try {
-        // PC 端访问提示：车牌识别仅支持微信 / 手机端
-        if(!/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|MicroMessenger|Mobile/i.test(navigator.userAgent)){
+        // APP 独占入口：打包时通过 capacitor android.appendUserAgent 注入 qmlparsAPP 标记，
+        // 浏览器（含手机浏览器）直接访问 /Android/ 时提示非法进入
+        if(!/qmlparsAPP/i.test(navigator.userAgent)){
           clearTimeout(guardTimer);
           if(authEl){
             authEl.innerHTML = '<div style="text-align:center;padding:40px 20px;max-width:340px;margin:0 auto;">'
               + '<svg viewBox="0 0 24 24" fill="none" stroke="#36cfc9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:48px;height:48px;margin-bottom:14px;"><rect x="7" y="2" width="10" height="20" rx="2.5"/><line x1="11" y1="18" x2="13" y2="18"/></svg>'
-              + '<div style="font-size:17px;font-weight:700;margin-bottom:10px;">请从微信端 / 手机端访问</div>'
-              + '<div style="color:#94a3b8;font-size:14px;line-height:1.6;">车牌识别依赖手机摄像头与触摸操作，'
-              + '请在手机微信或手机浏览器中打开本系统。<br>如需管理车辆，请使用 PC 访问管理后台。</div>'
+              + '<div style="font-size:17px;font-weight:700;margin-bottom:10px;color:#ff7875;">警告：非法进入，请在APP内进行操作。</div>'
+              + '<div style="color:#94a3b8;font-size:14px;line-height:1.6;">如需管理车辆，请使用 PC 访问管理后台。</div>'
               + '</div>';
           }
           return;

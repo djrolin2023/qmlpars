@@ -18,6 +18,12 @@ if [ ! -f "$TEMPLATE" ]; then
   echo "!! 模板不存在: $TEMPLATE"
   exit 1
 fi
-# 仅替换 ${DOMAIN}，其余 $ 变量保留（如 $host/$proxy_... 是 nginx 自己的）
-envsubst '$DOMAIN' < "$TEMPLATE" > "$OUT"
+: "${INTERNAL_PORT:=7081}"
+# 仅替换 ${DOMAIN}/${INTERNAL_PORT}，其余 $ 变量保留（如 $host/$proxy_... 是 nginx 自己的）
+if command -v envsubst >/dev/null 2>&1; then
+  envsubst '$DOMAIN $INTERNAL_PORT' < "$TEMPLATE" > "$OUT"
+else
+  # 群晖/精简系统通常没有 gettext，这里用 sed 兜底，只替换两个已知变量
+  sed -e "s|\${DOMAIN}|${DOMAIN}|g" -e "s|\${INTERNAL_PORT}|${INTERNAL_PORT}|g" "$TEMPLATE" > "$OUT"
+fi
 echo "[render-nginx] 已生成 $OUT (DOMAIN=$DOMAIN)"

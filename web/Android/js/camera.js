@@ -55,6 +55,10 @@ function startLightCheck(){
 }
 async function openCam(facing){
   try{
+    if(!window.isSecureContext){
+      const st=document.getElementById('camStatus'); if(st) st.textContent='摄像头需要 HTTPS 或 localhost 安全环境';
+      return;
+    }
     if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
     const cams = await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
     const hasEnv = cams.some(d=>/environment|back|rear/i.test(d.label||''));

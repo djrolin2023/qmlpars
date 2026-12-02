@@ -123,14 +123,16 @@ show_lists() {
 
 # ---------- 工具：重启服务 + nginx 重载 ----------
 restart_all() {
-  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files | grep -q "${SERVICE_NAME}.service"; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q "${SERVICE_NAME}.service"; then
     systemctl restart ${SERVICE_NAME} && info "后端服务已重启" || err "后端服务重启失败"
+  elif [ -x "$QMLPARS_HOME/start.sh" ]; then
+    # 统一走 start.sh：避免裸跑 node 被 LD_LIBRARY_PATH 污染，也避免与 PM2 形成双进程
+    env -u LD_LIBRARY_PATH bash "$QMLPARS_HOME/start.sh" >/dev/null 2>&1 && info "后端进程已重启" || err "后端进程重启失败"
   else
-    pkill -f "node $QMLPARS_HOME/index.js" 2>/dev/null || true
-    ( cd "$QMLPARS_HOME" && nohup node index.js >/dev/null 2>&1 & disown ) && info "后端进程已重启" || err "后端进程重启失败"
+    ( cd "$QMLPARS_HOME" && env -u LD_LIBRARY_PATH nohup node index.js >/dev/null 2>&1 & disown ) && info "后端进程已重启" || err "后端进程重启失败"
   fi
   if command -v nginx >/dev/null 2>&1; then
-    nginx -t >/dev/null 2>&1 && (systemctl reload nginx 2>/dev/null || true) && info "nginx 已重载"
+    nginx -t >/dev/null 2>&1 && (systemctl reload nginx 2>/dev/null || nginx -s reload 2>/dev/null || true) && info "nginx 已重载"
   fi
 }
 

@@ -113,19 +113,19 @@
     <div class="modal-body" style="color:var(--sub);font-size:14px;line-height:1.8">
       <div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px">
         <h3 style="margin:0 0 8px;color:var(--accent);font-size:15px">一、信息收集与使用</h3>
-        <p style="margin:0">本系统仅收集您主动录入的车牌、车主、联系方式等车辆管理信息，用于识别、登记与查询。识别过程临时使用摄像头画面，不会长期保存无关影像。</p>
+        <p style="margin:0">为完成车牌识别与车辆管理，系统会使用您授权的摄像头画面，并保存识别生成的车牌号、颜色、车辆照片以及您录入的车主、部门、手机号、有效期和备注等信息。识别结果仅供登记、查询与核验。</p>
       </div>
       <div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px">
         <h3 style="margin:0 0 8px;color:var(--accent);font-size:15px">二、权限说明</h3>
-        <p style="margin:0">摄像头扫描功能需要您授权相机权限；若拒绝授权，仍可切换到“输入查询”模式手动使用。系统不会读取与业务无关的通讯录、位置、短信等隐私权限。</p>
+        <p style="margin:0">摄像头扫描功能需要您授权相机权限；若拒绝授权，仍可切换到“输入查询”模式手动使用。APP/H5 需联网访问您部署的服务器；系统不会读取通讯录、位置、短信等无关权限。</p>
       </div>
       <div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px">
         <h3 style="margin:0 0 8px;color:var(--accent);font-size:15px">三、数据存储</h3>
-        <p style="margin:0">车辆与账号数据存储于您部署本系统的服务器本地数据库中，不会主动向第三方传输。数据安全由部署方负责管理。</p>
+        <p style="margin:0">车辆与账号数据主要存储于您部署本系统的服务器本地数据库中，会话令牌保存在当前浏览器或 APP 本地。若管理员启用了云端 OCR，识别时会将必要的车辆图片提交给相应服务商处理；未启用的通道不会调用。数据安全与备份由部署方负责。</p>
       </div>
       <div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:14px">
         <h3 style="margin:0 0 8px;color:var(--accent);font-size:15px">四、您的权利</h3>
-        <p style="margin:0">您可以随时查看、修改或删除您录入的车辆数据；停止使用后可联系管理员清除账号及相关信息。</p>
+        <p style="margin:0">您可以随时查看、修改或删除您录入的车辆数据；停止使用后可联系管理员清除账号及相关信息，或由部署方清除服务器本地数据。</p>
       </div>
     </div>
   </div>

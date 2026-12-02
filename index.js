@@ -60,7 +60,8 @@ app.get('/uploads/snapshots/:file', authMiddleware, (req, res) => {
 app.get('/uploads/*', authMiddleware, (req, res) => {
   const rel = req.params[0]
   const f = path.resolve(uploadDir, rel)
-  if (!f.startsWith(uploadDir) || !fs.existsSync(f)) return res.status(404).json({ success: false, message: '文件不存在' })
+  const base = path.resolve(uploadDir)
+  if (!(f === base || f.startsWith(base + path.sep)) || !fs.existsSync(f)) return res.status(404).json({ success: false, message: '文件不存在' })
   res.sendFile(f)
 })
 
@@ -106,7 +107,7 @@ function authMiddleware(req, res, next) {
       return res.status(401).json({ success: false, message: '登录已过期' })
     }
     let role = 'user'
-    if (userRow.username === 'admin') role = 'admin'
+    if (userRow.username === config.ADMIN_USERNAME) role = 'admin'
     else {
       const u = db.prepare('SELECT role FROM users WHERE username = ?').get(userRow.username)
       role = (u && u.role) || 'user'
