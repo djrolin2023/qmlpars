@@ -868,14 +868,23 @@ module.exports = function (ctx) {
   })
   router.post('/api/admin/settings', ...roleGate('admin', 'manager'), (req, res) => {
     const body = req.body || {}
+    const changed = []
     for (const f of SETTING_FIELDS) {
-      if (f.key in body) {
-        const val = String(body[f.key] || '').trim()
-        if (f.secret && !val) continue
-        config.dbSet(f.key, val)
-      }
+      if (!(f.key in body)) continue
+      const val = String(body[f.key] || '').trim()
+      if (f.secret && !val) continue
+      // 对比新旧值，只记录真正变化的项（secret 脱敏值相同视为未变）
+      const old = config.dbGet(f.key, config[f.key] || '') || ''
+      const unchanged = f.secret ? (val === old || maskSecret(old) === val) : (val === String(old))
+      if (!unchanged) changed.push(f)
+      config.dbSet(f.key, val)
     }
-    ctx.addSysLog('保存系统设置', null, '已更新 ' + Object.keys(body).filter(k => k in body).join('、'), req.admin.username, req.ip)
+    // 日志用中文标签展示实际变更项；无变化时记录"无变更"
+    const labelOf = f => f.label.replace(/[（(].*?[）)]$/, '').trim()
+    const detail = changed.length
+      ? '已更新：' + changed.map(labelOf).join('、')
+      : '无变更'
+    ctx.addSysLog('保存系统设置', null, detail, req.admin.username, req.ip)
     res.json({ success: true, message: '已保存，配置即时生效' })
   })
 
