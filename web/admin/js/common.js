@@ -370,6 +370,9 @@ function normalizePoliceCode(no) {
 async function loadSiteFooter() {
   const el = document.getElementById('site-footer-text');
   if (!el) return;
+  // 后台子页面通过 iframe 嵌入 index.html，框架页已有统一页脚；
+  // 子页面独立打开（如登录页）时才显示自己的页脚，避免 iframe 内重复显示两行。
+  if (window.self !== window.top) { el.style.display = 'none'; return; }
   const year = new Date().getFullYear();
   let icpNo = '', policeNo = '', policeUrl = '';
   try {
