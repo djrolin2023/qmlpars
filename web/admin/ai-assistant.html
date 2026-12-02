@@ -41,12 +41,12 @@
           <div class="chat-status" id="status">检查配置中…</div>
         </div>
         <div class="quick" id="quick">
-          <button type="button" data-q="今天识别了多少辆车？">今日识别量</button>
-          <button type="button" data-q="统计一下车辆情况">车辆统计</button>
-          <button type="button" data-q="列出过期车辆">过期车辆</button>
+          <button type="button" data-kind="today">今日识别量</button>
+          <button type="button" data-kind="stats">车辆统计</button>
+          <button type="button" data-kind="expired">过期车辆</button>
         </div>
         <div class="messages" id="messages">
-          <div class="msg sys">你好，我是管理助手。可以问我「今日识别多少次」「查询车牌 粤A12345」「列出过期车辆」等。使用前请在系统设置 → AI 设置中开启并配置大模型。</div>
+          <div class="msg sys">你好，我是管理助手。上方快捷按钮直接查本地数据库，无需配置即可使用；自由问答（如「查询车牌 粤A12345」）需先在系统设置 → AI 设置中开启并配置大模型。</div>
         </div>
         <div class="composer">
           <input type="text" id="q" placeholder="输入问题，回车发送…" autocomplete="off">

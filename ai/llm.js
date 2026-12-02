@@ -123,4 +123,40 @@ async function assistantAnswer(question, config, db) {
   return { answer, intent: intent ? intent.intent : 'unknown', context }
 }
 
-module.exports = { isConfigured, hasCredentials, callLlm, parseJsonLoose, assistantAnswer }
+// 本地快捷查询：不依赖大模型，用固定模板直接回答预置问题
+function localAnswer(kind, db) {
+  const fmt = v => escapeMd(String(v == null ? '-' : v))
+  const escapeMd = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+  try {
+    if (kind === 'today') {
+      const total = db.prepare("SELECT COUNT(*) c FROM recognition_logs WHERE createdAt >= datetime('now','localtime','start of day')").get().c
+      const internal = db.prepare("SELECT COUNT(*) c FROM recognition_logs WHERE createdAt >= datetime('now','localtime','start of day') AND plateNo IN (SELECT plateNo FROM vehicles)").get().c
+      const unique = db.prepare("SELECT COUNT(DISTINCT plateNo) c FROM recognition_logs WHERE createdAt >= datetime('now','localtime','start of day')").get().c
+      return { answer: `今日识别次数：**${fmt(total)}** 次\n其中内部车辆：${fmt(internal)} 次\n不同车牌：${fmt(unique)} 个`, intent: 'stats', local: true }
+    }
+    if (kind === 'stats') {
+      const vehicles = db.prepare('SELECT COUNT(*) c FROM vehicles').get().c
+      const today = db.prepare("SELECT COUNT(*) c FROM recognition_logs WHERE createdAt >= datetime('now','localtime','start of day')").get().c
+      const totalLogs = db.prepare('SELECT COUNT(*) c FROM recognition_logs').get().c
+      const black = db.prepare("SELECT COUNT(*) c FROM vehicle_lists WHERE type='black'").get().c
+      const rows = db.prepare('SELECT validUntil FROM vehicles').all()
+      const long = rows.filter(v => isVehicleValid(v) === null).length
+      const temp = rows.filter(v => isVehicleValid(v) === true).length
+      const expired = rows.filter(v => isVehicleValid(v) === false).length
+      return { answer: `车辆统计：\n- 登记车辆：${fmt(vehicles)} 辆（长期 ${fmt(long)} / 临时 ${fmt(temp)} / 过期 ${fmt(expired)}）\n- 今日识别：${fmt(today)} 次\n- 累计识别：${fmt(totalLogs)} 次\n- 黑名单：${fmt(black)} 辆`, intent: 'stats', local: true }
+    }
+    if (kind === 'expired') {
+      const rows = db.prepare('SELECT plateNo, owner, validUntil FROM vehicles ORDER BY id DESC').all()
+      const expired = rows.filter(v => isVehicleValid(v) === false)
+      if (!expired.length) return { answer: '当前没有过期车辆。', intent: 'list', local: true }
+      const list = expired.slice(0, 15).map(v => `- ${fmt(v.plateNo)}${v.owner ? '（' + fmt(v.owner) + '）' : ''} · 有效期至 ${fmt(v.validUntil)}`).join('\n')
+      const more = expired.length > 15 ? `\n\n仅显示前 15 辆，共 ${fmt(expired.length)} 辆。` : ''
+      return { answer: `过期车辆共 **${fmt(expired.length)}** 辆：\n${list}${more}`, intent: 'list', local: true }
+    }
+    return { answer: '未知的快捷查询。', intent: 'unknown', local: true }
+  } catch (e) {
+    return { answer: '本地查询失败：' + e.message, intent: 'unknown', local: true, error: true }
+  }
+}
+
+module.exports = { isConfigured, hasCredentials, callLlm, parseJsonLoose, assistantAnswer, localAnswer }

@@ -325,16 +325,23 @@ module.exports = function (ctx) {
     }
   })
 
-  // AI 管理助手：自然语言查询统计 / 车辆信息（后台与前台共用）
+  // AI 管理助手：快捷查询走本地规则（无需模型）；自由问答走大模型
   router.post('/api/ai/assistant', userAuthMiddleware, async (req, res) => {
     try {
+      const body = req.body || {}
+      // 快捷按钮：本地查库，零成本、不依赖 API Key
+      if (body.kind) {
+        const data = ai.localAnswer(body.kind, db)
+        return res.json({ success: true, data })
+      }
+      // 自由输入：需启用并配置大模型
       if (!config.AI_LLM_ENABLED) {
-        return res.status(400).json({ success: false, message: 'AI 助手未启用，请先在系统设置 → AI 设置中开启' })
+        return res.status(400).json({ success: false, message: 'AI 助手未启用。可先点击上方快捷按钮查询，或在系统设置 → AI 设置中开启并配置大模型' })
       }
       if (!ai.isLlmConfigured(config)) {
-        return res.status(400).json({ success: false, message: '大模型未配置，请先填写接口地址与密钥' })
+        return res.status(400).json({ success: false, message: '大模型未配置，请先填写接口地址与密钥；或使用上方快捷按钮' })
       }
-      const data = await ai.assistantAnswer(req.body && req.body.question, config, db)
+      const data = await ai.assistantAnswer(body.question, config, db)
       res.json({ success: true, data })
     } catch (e) {
       res.status(500).json({ success: false, message: e.message })

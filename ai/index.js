@@ -3,6 +3,7 @@ module.exports = {
   checkImageQuality: require('./quality').checkImageQuality,
   preprocessForOcr: require('./preprocess').preprocessForOcr,
   assistantAnswer: require('./llm').assistantAnswer,
+  localAnswer: require('./llm').localAnswer,
   isLlmConfigured: require('./llm').isConfigured,
   hasLlmCredentials: require('./llm').hasCredentials,
   recognizeAttributes: require('./vehicleAttr').recognizeAttributes

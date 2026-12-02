@@ -202,8 +202,11 @@ function initSettings() {
     const input = isLong
       ? `<textarea data-key="${key}" rows="3" placeholder="${ph}">${escapeAttr(s.value)}</textarea>`
       : `<input type="text" data-key="${key}" value="${escapeAttr(s.value)}" placeholder="${ph}">`
+    const labelHtml = key === 'AI_LLM_API_KEY'
+      ? `${label}<span class="ai-key-help" id="llm-key-help">如何申请？</span>`
+      : label
     return `<div class="form-row">
-      <label>${label}</label>
+      <label>${labelHtml}</label>
       ${input}
       ${hint}
     </div>`
@@ -547,6 +550,82 @@ function initSettings() {
   document.getElementById('ocr-tut-ok').onclick = closeOcrTut
   tutModal.addEventListener('click', e => { if (e.target === tutModal) closeOcrTut() })
 
+  // ===== 大模型 API Key 申请教程 =====
+  const LLM_TUTORIALS = [
+    {
+      id: 'deepseek', name: 'DeepSeek', url: 'https://platform.deepseek.com/api_keys', model: 'deepseek-chat',
+      steps: [
+        '打开 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">DeepSeek 开放平台</a>，用手机号注册并登录。',
+        '进入左侧「API Keys」页面，点击「创建 API Key」。',
+        '填写名称后生成，立即复制完整 Key（形如 <code>sk-xxxxxxxx</code>），页面关闭后无法再次查看。',
+        '回到本页：接口地址选 DeepSeek，模型选 deepseek-chat，把 Key 粘贴到「大模型 API Key」并保存。'
+      ],
+      note: '新用户有少量免费额度；调用按 token 计费，建议设置余额提醒。'
+    },
+    {
+      id: 'qwen', name: '通义千问', url: 'https://dashscope.console.aliyun.com/apiKey', model: 'qwen-plus',
+      steps: [
+        '打开 <a href="https://dashscope.console.aliyun.com/apiKey" target="_blank" rel="noopener">阿里云百炼控制台</a>，用阿里云账号登录（未注册需先注册）。',
+        '首次使用需在「开通服务」页免费开通百炼（DashScope）。',
+        '进入「API-Key 管理」，点击「创建 API Key」，复制生成的 Key（形如 <code>sk-xxxxxxxx</code>）。',
+        '回到本页：接口地址选「通义千问（兼容模式）」，模型选 qwen-plus 或 qwen-max，粘贴 Key 保存。'
+      ],
+      note: '兼容模式地址必须是 <code>/compatible-mode/v1/chat/completions</code>，不要填普通 DashScope 地址。'
+    },
+    {
+      id: 'glm', name: '智谱 GLM', url: 'https://open.bigmodel.cn/usercenter/apikeys', model: 'glm-4',
+      steps: [
+        '打开 <a href="https://open.bigmodel.cn/usercenter/apikeys" target="_blank" rel="noopener">智谱开放平台</a>，注册并登录。',
+        '在「API Keys」页面点击「新增 API Key」，复制生成的 Key（形如 <code>xxxxxxxx.xxxxxxxx</code>）。',
+        '回到本页：接口地址选「智谱 GLM」，模型选 glm-4，粘贴 Key 保存。'
+      ],
+      note: '智谱 Key 格式为「ID.密钥」两段式，复制时不要漏掉中间的点。'
+    },
+    {
+      id: 'moonshot', name: 'Moonshot Kimi', url: 'https://platform.moonshot.cn/console/api-keys', model: 'moonshot-v1-8k',
+      steps: [
+        '打开 <a href="https://platform.moonshot.cn/console/api-keys" target="_blank" rel="noopener">Moonshot 开放平台</a>，注册并登录。',
+        '在「API Key 管理」中点击「创建」，复制生成的 Key（形如 <code>sk-xxxxxxxx</code>）。',
+        '回到本页：接口地址选「Moonshot Kimi」，模型选 moonshot-v1-8k，粘贴 Key 保存。'
+      ],
+      note: 'moonshot-v1-8k 是最经济档位，另有 32k / 128k 版本可选。'
+    },
+    {
+      id: 'openai', name: 'OpenAI', url: 'https://platform.openai.com/api-keys', model: 'gpt-4o',
+      steps: [
+        '打开 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI API Keys</a>，登录账号（需完成手机号验证）。',
+        '点击「Create new secret key」，复制生成的 Key（形如 <code>sk-proj-xxxxxxxx</code>）。',
+        '确保账户有可用额度（Billing → 添加付款方式或兑换额度）。',
+        '回到本页：接口地址选「OpenAI」，模型选 gpt-4o，粘贴 Key 保存。'
+      ],
+      note: '国内网络可能无法直连 api.openai.com；如无法访问，建议改用上面的国内服务商。'
+    }
+  ]
+  const llmTutModal = document.getElementById('llm-key-tut-modal')
+  let llmTutCurrent = LLM_TUTORIALS[0].id
+  function renderLlmTut() {
+    const tabs = document.getElementById('llm-tut-tabs')
+    const body = document.getElementById('llm-tut-body')
+    if (!tabs || !body) return
+    tabs.innerHTML = LLM_TUTORIALS.map(t =>
+      `<button type="button" class="llm-tut-tab ${t.id === llmTutCurrent ? 'active' : ''}" data-tut="${t.id}">${t.name}</button>`
+    ).join('')
+    const t = LLM_TUTORIALS.find(t => t.id === llmTutCurrent) || LLM_TUTORIALS[0]
+    body.innerHTML = `<h4>${t.name} API Key 申请步骤</h4><ol>${t.steps.map(s => `<li>${s}</li>`).join('')}</ol>` +
+      (t.note ? `<div class="tut-note">提示：${t.note}</div>` : '')
+    tabs.querySelectorAll('.llm-tut-tab').forEach(b => {
+      b.onclick = () => { llmTutCurrent = b.getAttribute('data-tut'); renderLlmTut() }
+    })
+  }
+  function openLlmKeyTut() { renderLlmTut(); llmTutModal.classList.add('show') }
+  function closeLlmKeyTut() { llmTutModal.classList.remove('show') }
+  // 用事件委托绑定（"如何申请？"按钮在 renderAll 后动态生成，直接绑定会失效）
+  document.addEventListener('click', e => {
+    if (e.target && e.target.id === 'llm-key-help') openLlmKeyTut()
+  })
+  document.getElementById('llm-key-tut-close').onclick = closeLlmKeyTut
+  document.getElementById('llm-key-tut-ok').onclick = closeLlmKeyTut
+  llmTutModal.addEventListener('click', e => { if (e.target === llmTutModal) closeLlmKeyTut() })
 
   async function saveGroup(keys, btnId, msg) {
     const btn = document.getElementById(btnId)

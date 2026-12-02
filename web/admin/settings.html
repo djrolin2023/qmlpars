@@ -182,6 +182,19 @@
     .ai-slider::-moz-range-thumb { width:16px; height:16px; border-radius:50%; background:#1890FF; border:2px solid #7cc4ff; cursor:pointer; }
     .ai-slider-val { flex:none; min-width:52px; text-align:right; color:#4cb3ff; font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
     .ai-custom-input { margin-top:8px; }
+    .llm-tut-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:16px; }
+    .llm-tut-tab { padding:7px 13px; border-radius:8px; border:1px solid rgba(120,200,255,.2); background:rgba(29,39,51,.4); color:#cbd5e1; cursor:pointer; font-size:13px; }
+    .llm-tut-tab:hover { border-color:rgba(24,144,255,.55); color:#fff; }
+    .llm-tut-tab.active { background:rgba(24,144,255,.2); border-color:rgba(24,144,255,.6); color:#7cc4ff; }
+    .llm-tut-body { font-size:13.5px; line-height:1.8; color:#cbd5e1; }
+    .llm-tut-body h4 { margin:0 0 10px; color:#e2e8f0; font-size:15px; }
+    .llm-tut-body ol { padding-left:20px; margin:0; }
+    .llm-tut-body li { margin-bottom:7px; }
+    .llm-tut-body a { color:#4cb3ff; text-decoration:none; }
+    .llm-tut-body a:hover { text-decoration:underline; }
+    .llm-tut-body .tut-note { margin-top:12px; padding:10px 12px; border-radius:8px; background:rgba(24,144,255,.1); border:1px solid rgba(24,144,255,.25); color:#9dc9ef; font-size:12.5px; }
+    .ai-key-help { display:inline-block; margin-left:8px; padding:2px 8px; border-radius:6px; border:1px solid rgba(24,144,255,.45); background:rgba(24,144,255,.12); color:#7cc4ff; font-size:12px; cursor:pointer; }
+    .ai-key-help:hover { background:rgba(24,144,255,.25); }
   </style>
 </head>
 <body class="embed">
@@ -267,6 +280,18 @@
       <div class="modal-head"><span id="ocr-tut-title">OCR 配置教程</span><span class="x" id="ocr-tut-close">×</span></div>
       <div class="modal-body" id="ocr-tut-body"></div>
       <div class="modal-foot"><button class="btn" id="ocr-tut-ok">知道了</button></div>
+    </div>
+  </div>
+
+  <!-- 大模型 API Key 申请教程模态框 -->
+  <div class="modal-mask" id="llm-key-tut-modal">
+    <div class="modal">
+      <div class="modal-head"><span>大模型 API Key 申请教程</span><span class="x" id="llm-key-tut-close">×</span></div>
+      <div class="modal-body">
+        <div class="llm-tut-tabs" id="llm-tut-tabs"></div>
+        <div id="llm-tut-body" class="llm-tut-body"></div>
+      </div>
+      <div class="modal-foot"><button class="btn" id="llm-key-tut-ok">知道了</button></div>
     </div>
   </div>
 
