@@ -6,23 +6,33 @@
   <title>AI 助手 - 乾明车牌识别系统 - 管理后台</title>
   <link rel="stylesheet" href="css/base.css">
   <style>
-    .chat-box { background:rgba(29,39,51,.55); border:1px solid rgba(120,200,255,.18); border-radius:14px; display:flex; flex-direction:column; height:calc(100vh - 190px); min-height:420px; }
+    /* 自适应：聊天框撑满 iframe 可用高度，随窗口缩放自动变化 */
+    body.embed .main { min-height:0; height:100vh; }
+    body.embed .content { display:flex; flex-direction:column; height:100%; padding-bottom:12px; }
+    .chat-box { flex:1 1 auto; min-height:260px; display:flex; flex-direction:column;
+      background:rgba(29,39,51,.55); border:1px solid rgba(120,200,255,.18); border-radius:14px; overflow:hidden; }
     .chat-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:16px 20px; border-bottom:1px solid rgba(120,200,255,.14); }
     .chat-head h3 { margin:0 0 5px; font-size:16px; }
     .chat-head p { margin:0; color:#86909C; font-size:12.5px; }
-    .chat-status { flex:none; font-size:12px; padding:4px 10px; border-radius:20px; border:1px solid rgba(120,200,255,.25); color:#94a3b8; }
+    .chat-actions { flex:none; display:flex; align-items:center; gap:10px; }
+    .chat-status { font-size:12px; padding:4px 10px; border-radius:20px; border:1px solid rgba(120,200,255,.25); color:#94a3b8; }
     .chat-status.on { color:#34d399; border-color:rgba(52,211,153,.45); background:rgba(52,211,153,.1); }
     .chat-status.off { color:#fcd34d; border-color:rgba(252,211,77,.4); background:rgba(252,211,77,.08); }
+    .chat-clear { font-size:12px; padding:4px 10px; border-radius:8px; border:1px solid rgba(248,113,113,.35); background:rgba(248,113,113,.08); color:#fca5a5; cursor:pointer; }
+    .chat-clear:hover { background:rgba(248,113,113,.2); }
     .quick { display:flex; gap:8px; flex-wrap:wrap; padding:12px 20px 0; }
     .quick button { background:rgba(24,144,255,.1); border:1px solid rgba(24,144,255,.35); color:#7cc4ff; border-radius:18px; padding:6px 13px; font-size:12.5px; cursor:pointer; }
     .quick button:hover { background:rgba(24,144,255,.22); }
-    .messages { flex:1; overflow-y:auto; padding:16px 20px; display:flex; flex-direction:column; gap:12px; }
+    .messages { flex:1 1 auto; min-height:0; overflow-y:auto; padding:16px 20px; display:flex; flex-direction:column; gap:12px; }
     .msg { max-width:82%; padding:11px 14px; border-radius:12px; font-size:14px; line-height:1.65; white-space:pre-wrap; word-break:break-word; }
     .msg.user { align-self:flex-end; background:rgba(24,144,255,.18); border:1px solid rgba(24,144,255,.35); color:#dbeafe; }
     .msg.ai { align-self:flex-start; background:rgba(15,20,25,.55); border:1px solid rgba(120,200,255,.16); color:#e2e8f0; }
     .msg.sys { align-self:center; max-width:94%; background:rgba(54,207,201,.08); border:1px dashed rgba(54,207,201,.3); color:#9fb8c4; font-size:13px; }
     .msg.error { color:#ffb3b3; border-color:rgba(248,113,113,.45); }
     .msg.pending { opacity:.65; }
+    .chat-resizer { flex:none; height:8px; cursor:ns-resize; background:transparent; border-top:1px solid rgba(120,200,255,.1); position:relative; }
+    .chat-resizer::after { content:''; position:absolute; left:50%; top:3px; transform:translateX(-50%); width:36px; height:2px; border-radius:2px; background:rgba(120,200,255,.3); }
+    .chat-resizer:hover::after { background:rgba(24,144,255,.7); }
     .composer { display:flex; gap:10px; padding:14px 20px; border-top:1px solid rgba(120,200,255,.14); }
     .composer input { flex:1; background:rgba(11,17,24,.7); border:1px solid rgba(120,200,255,.22); border-radius:9px; padding:10px 13px; color:#e2e8f0; font-size:14px; outline:none; }
     .composer input:focus { border-color:rgba(24,144,255,.55); }
@@ -38,7 +48,10 @@
             <h3>AI 管理助手</h3>
             <p>用自然语言查询车辆、统计与异常情况。仅返回必要字段，不包含手机号等敏感信息。</p>
           </div>
-          <div class="chat-status" id="status">检查配置中…</div>
+          <div class="chat-actions">
+            <span class="chat-status" id="status">检查配置中…</span>
+            <button class="chat-clear" id="chat-clear" type="button" title="清空本地对话记录">清空对话</button>
+          </div>
         </div>
         <div class="quick" id="quick">
           <button type="button" data-kind="today">今日识别量</button>
@@ -48,7 +61,8 @@
         <div class="messages" id="messages">
           <div class="msg sys">你好，我是管理助手。上方快捷按钮直接查本地数据库，无需配置即可使用；自由问答（如「查询车牌 粤A12345」）需先在系统设置 → AI 设置中开启并配置大模型。</div>
         </div>
-        <div class="composer">
+        <div class="chat-resizer" id="chat-resizer" title="拖动调整输入框高度"></div>
+        <div class="composer" id="composer">
           <input type="text" id="q" placeholder="输入问题，回车发送…" autocomplete="off">
           <button class="btn primary" id="send" type="button">发送</button>
         </div>
