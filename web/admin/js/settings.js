@@ -118,14 +118,20 @@ function initSettings() {
     { label: 'OpenAI', value: 'https://api.openai.com/v1/chat/completions' }
   ]
   // 大模型名称预置（与地址联动，最后一项"自定义"）
+  // vision=true 表示支持图片输入（车辆属性识别必须用视觉模型）；free=true 表示有免费额度
   const LLM_MODEL_PRESETS = [
-    { label: 'DeepSeek Chat', value: 'deepseek-chat', url: 'api.deepseek.com' },
-    { label: 'DeepSeek Reasoner', value: 'deepseek-reasoner', url: 'api.deepseek.com' },
-    { label: '通义千问 Plus', value: 'qwen-plus', url: 'dashscope.aliyuncs.com' },
-    { label: '通义千问 Max', value: 'qwen-max', url: 'dashscope.aliyuncs.com' },
-    { label: '智谱 GLM-4', value: 'glm-4', url: 'open.bigmodel.cn' },
-    { label: 'Moonshot v1-8K', value: 'moonshot-v1-8k', url: 'api.moonshot.cn' },
-    { label: 'OpenAI GPT-4o', value: 'gpt-4o', url: 'api.openai.com' }
+    { label: 'DeepSeek Chat（文本·有免费额度）', value: 'deepseek-chat', url: 'api.deepseek.com', vision: false, free: true },
+    { label: 'DeepSeek Reasoner（文本·有免费额度）', value: 'deepseek-reasoner', url: 'api.deepseek.com', vision: false, free: true },
+    { label: '通义千问 Plus（文本·有免费额度）', value: 'qwen-plus', url: 'dashscope.aliyuncs.com', vision: false, free: true },
+    { label: '通义千问 Max（文本·有免费额度）', value: 'qwen-max', url: 'dashscope.aliyuncs.com', vision: false, free: true },
+    { label: '通义千问 VL Plus（视觉·有免费额度）', value: 'qwen-vl-plus', url: 'dashscope.aliyuncs.com', vision: true, free: true },
+    { label: '通义千问 VL Max（视觉·有免费额度）', value: 'qwen-vl-max', url: 'dashscope.aliyuncs.com', vision: true, free: true },
+    { label: '智谱 GLM-4 Flash（文本·免费）', value: 'glm-4-flash', url: 'open.bigmodel.cn', vision: false, free: true },
+    { label: '智谱 GLM-4（文本·有免费额度）', value: 'glm-4', url: 'open.bigmodel.cn', vision: false, free: true },
+    { label: '智谱 GLM-4V Flash（视觉·免费）', value: 'glm-4v-flash', url: 'open.bigmodel.cn', vision: true, free: true },
+    { label: 'Moonshot v1-8K（文本·有免费额度）', value: 'moonshot-v1-8k', url: 'api.moonshot.cn', vision: false, free: true },
+    { label: 'OpenAI GPT-4o mini（文本+视觉·付费）', value: 'gpt-4o-mini', url: 'api.openai.com', vision: true, free: false },
+    { label: 'OpenAI GPT-4o（文本+视觉·付费）', value: 'gpt-4o', url: 'api.openai.com', vision: true, free: false }
   ]
   const CUSTOM = '__custom__'
 
@@ -155,7 +161,10 @@ function initSettings() {
         <option value="0" ${on ? '' : 'selected'}>关闭</option>
         <option value="1" ${on ? 'selected' : ''}>开启</option>
       </select>`
-      return `<div class="form-row"><label>${label}</label>${input}</div>`
+      const extra = key === 'AI_ATTR_ENABLED'
+        ? '<div class="hint" id="attr-vision-hint">注意：车辆属性识别需要支持图片输入的<b>视觉模型</b>（如 qwen-vl-plus / glm-4v-flash / gpt-4o）。纯文本模型无法识别图片。</div>'
+        : ''
+      return `<div class="form-row"><label>${label}</label>${input}${extra}</div>`
     }
 
     // 2) 数值类 → 滑块 + 实时数值显示
@@ -188,7 +197,7 @@ function initSettings() {
     if (key === 'AI_LLM_MODEL') {
       const matched = LLM_MODEL_PRESETS.find(p => p.value === s.value)
       const sel = matched ? matched.value : (s.value ? CUSTOM : '')
-      const opts = LLM_MODEL_PRESETS.map(p => `<option value="${escapeAttr(p.value)}" data-url="${escapeAttr(p.url)}" ${sel === p.value ? 'selected' : ''}>${escapeHtml(p.label)}</option>`).join('')
+      const opts = LLM_MODEL_PRESETS.map(p => `<option value="${escapeAttr(p.value)}" data-url="${escapeAttr(p.url)}" data-vision="${p.vision ? '1' : '0'}" ${sel === p.value ? 'selected' : ''}>${escapeHtml(p.label)}</option>`).join('')
       const input = `<select data-key="${key}" class="ai-select" data-preset-select="model">
         <option value="" ${sel === '' ? 'selected' : ''}>— 请选择 —</option>
         ${opts}
@@ -247,10 +256,45 @@ function initSettings() {
       sel.addEventListener('change', () => {
         sync()
         if (kind === 'url') syncModelOptions()
+        checkVisionCompat()
       })
       sync()
     })
+    // 模型下拉变化时也检查视觉兼容性
+    const modelSel = wrap.querySelector('select[data-key="AI_LLM_MODEL"]')
+    if (modelSel) modelSel.addEventListener('change', checkVisionCompat)
+    const attrSel = wrap.querySelector('select[data-key="AI_ATTR_ENABLED"]')
+    if (attrSel) attrSel.addEventListener('change', checkVisionCompat)
     syncModelOptions()
+    checkVisionCompat()
+  }
+
+  // 车辆属性识别开启时，若当前模型不支持视觉则给出警告
+  function checkVisionCompat() {
+    const wrap = document.getElementById('ai-fields')
+    if (!wrap) return
+    const hint = document.getElementById('attr-vision-hint')
+    if (!hint) return
+    const attrSel = wrap.querySelector('select[data-key="AI_ATTR_ENABLED"]')
+    const modelSel = wrap.querySelector('select[data-key="AI_LLM_MODEL"]')
+    if (!attrSel || !modelSel) return
+    if (attrSel.value !== '1') {
+      hint.style.color = ''
+      hint.innerHTML = '注意：车辆属性识别需要支持图片输入的<b>视觉模型</b>（如 qwen-vl-plus / glm-4v-flash / gpt-4o）。纯文本模型无法识别图片。'
+      return
+    }
+    const opt = modelSel.options[modelSel.selectedIndex]
+    const isVision = opt && opt.getAttribute('data-vision') === '1'
+    if (opt && opt.value === CUSTOM) {
+      hint.style.color = '#fcd34d'
+      hint.innerHTML = '自定义模型：请确认所选模型<b>支持图片输入</b>，否则车辆属性识别将不会生效。'
+    } else if (isVision) {
+      hint.style.color = '#34d399'
+      hint.innerHTML = '当前模型支持图片输入，车辆属性识别可用。'
+    } else {
+      hint.style.color = '#f87171'
+      hint.innerHTML = '警告：当前模型是<b>纯文本模型</b>，不支持图片输入！车辆属性识别不会生效。请改用视觉模型（如 qwen-vl-plus / glm-4v-flash / gpt-4o）。'
+    }
   }
 
   // 根据已选接口地址，联动过滤模型下拉（只显示匹配的预置模型；自定义/未选则显示全部）
@@ -560,7 +604,8 @@ function initSettings() {
         '填写名称后生成，立即复制完整 Key（形如 <code>sk-xxxxxxxx</code>），页面关闭后无法再次查看。',
         '回到本页：接口地址选 DeepSeek，模型选 deepseek-chat，把 Key 粘贴到「大模型 API Key」并保存。'
       ],
-      note: '新用户有少量免费额度；调用按 token 计费，建议设置余额提醒。'
+      free: '新用户有少量免费额度，之后按 token 计费（价格较低）；建议设置余额提醒。',
+      vision: 'DeepSeek 目前<b>不提供视觉模型</b>，无法用于车辆属性识别。若需要该功能，请改用通义千问 VL / 智谱 GLM-4V / OpenAI GPT-4o。'
     },
     {
       id: 'qwen', name: '通义千问', url: 'https://dashscope.console.aliyun.com/apiKey', model: 'qwen-plus',
@@ -568,18 +613,20 @@ function initSettings() {
         '打开 <a href="https://dashscope.console.aliyun.com/apiKey" target="_blank" rel="noopener">阿里云百炼控制台</a>，用阿里云账号登录（未注册需先注册）。',
         '首次使用需在「开通服务」页免费开通百炼（DashScope）。',
         '进入「API-Key 管理」，点击「创建 API Key」，复制生成的 Key（形如 <code>sk-xxxxxxxx</code>）。',
-        '回到本页：接口地址选「通义千问（兼容模式）」，模型选 qwen-plus 或 qwen-max，粘贴 Key 保存。'
+        '回到本页：接口地址选「通义千问（兼容模式）」，模型按用途选择，粘贴 Key 保存。'
       ],
-      note: '兼容模式地址必须是 <code>/compatible-mode/v1/chat/completions</code>，不要填普通 DashScope 地址。'
+      free: '百炼新用户通常有免费 token 额度（有时效），日常使用基本够；具体以官网为准。',
+      vision: '文字问答用 <code>qwen-plus</code> / <code>qwen-max</code>；<b>车辆属性识别</b>必须用 <code>qwen-vl-plus</code> 或 <code>qwen-vl-max</code>（视觉模型，支持图片输入）。'
     },
     {
       id: 'glm', name: '智谱 GLM', url: 'https://open.bigmodel.cn/usercenter/apikeys', model: 'glm-4',
       steps: [
         '打开 <a href="https://open.bigmodel.cn/usercenter/apikeys" target="_blank" rel="noopener">智谱开放平台</a>，注册并登录。',
         '在「API Keys」页面点击「新增 API Key」，复制生成的 Key（形如 <code>xxxxxxxx.xxxxxxxx</code>）。',
-        '回到本页：接口地址选「智谱 GLM」，模型选 glm-4，粘贴 Key 保存。'
+        '回到本页：接口地址选「智谱 GLM」，模型按用途选择，粘贴 Key 保存。'
       ],
-      note: '智谱 Key 格式为「ID.密钥」两段式，复制时不要漏掉中间的点。'
+      free: '<code>glm-4-flash</code> 文本模型可长期免费；其他模型新用户有免费额度。',
+      vision: '文字问答用 <code>glm-4-flash</code>（免费）/ <code>glm-4</code>；<b>车辆属性识别</b>用 <code>glm-4v-flash</code>（视觉模型，可免费）。'
     },
     {
       id: 'moonshot', name: 'Moonshot Kimi', url: 'https://platform.moonshot.cn/console/api-keys', model: 'moonshot-v1-8k',
@@ -588,7 +635,8 @@ function initSettings() {
         '在「API Key 管理」中点击「创建」，复制生成的 Key（形如 <code>sk-xxxxxxxx</code>）。',
         '回到本页：接口地址选「Moonshot Kimi」，模型选 moonshot-v1-8k，粘贴 Key 保存。'
       ],
-      note: 'moonshot-v1-8k 是最经济档位，另有 32k / 128k 版本可选。'
+      free: '新用户有免费额度，之后按 token 计费；moonshot-v1-8k 是最经济档位，另有 32k / 128k 版本。',
+      vision: 'Moonshot 预置的 <code>moonshot-v1-8k</code> 是文本模型，<b>不支持车辆属性识别</b>。'
     },
     {
       id: 'openai', name: 'OpenAI', url: 'https://platform.openai.com/api-keys', model: 'gpt-4o',
@@ -596,9 +644,10 @@ function initSettings() {
         '打开 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI API Keys</a>，登录账号（需完成手机号验证）。',
         '点击「Create new secret key」，复制生成的 Key（形如 <code>sk-proj-xxxxxxxx</code>）。',
         '确保账户有可用额度（Billing → 添加付款方式或兑换额度）。',
-        '回到本页：接口地址选「OpenAI」，模型选 gpt-4o，粘贴 Key 保存。'
+        '回到本页：接口地址选「OpenAI」，模型选 gpt-4o 或 gpt-4o-mini，粘贴 Key 保存。'
       ],
-      note: '国内网络可能无法直连 api.openai.com；如无法访问，建议改用上面的国内服务商。'
+      free: '<b>基本付费</b>，新账号可能有少量试用额度；gpt-4o-mini 较便宜。',
+      vision: '<code>gpt-4o</code> 和 <code>gpt-4o-mini</code> 均支持图片输入，可用于车辆属性识别。国内网络可能无法直连，建议改用国内服务商。'
     }
   ]
   const llmTutModal = document.getElementById('llm-key-tut-modal')
@@ -612,7 +661,8 @@ function initSettings() {
     ).join('')
     const t = LLM_TUTORIALS.find(t => t.id === llmTutCurrent) || LLM_TUTORIALS[0]
     body.innerHTML = `<h4>${t.name} API Key 申请步骤</h4><ol>${t.steps.map(s => `<li>${s}</li>`).join('')}</ol>` +
-      (t.note ? `<div class="tut-note">提示：${t.note}</div>` : '')
+      (t.free ? `<div class="tut-note tut-free">免费额度：${t.free}</div>` : '') +
+      (t.vision ? `<div class="tut-note tut-vision">模型选择：${t.vision}</div>` : '')
     tabs.querySelectorAll('.llm-tut-tab').forEach(b => {
       b.onclick = () => { llmTutCurrent = b.getAttribute('data-tut'); renderLlmTut() }
     })

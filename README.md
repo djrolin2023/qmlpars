@@ -174,7 +174,17 @@ pm2 restart qmlpars   # 完全重启
 | AI 助手 | `AI_LLM_ENABLED=1` | OpenAI 兼容大模型接口 | 后台「AI 助手」页用自然语言查询车辆、统计、过期车辆等 |
 | 车辆属性识别 | `AI_ATTR_ENABLED=1` | 支持图片输入的大模型 | 识别车牌后异步识别车身颜色 / 车型 / 能源类型，写入日志并在车辆列表展示 |
 
-大模型配置（助手与属性识别共用）：`AI_LLM_API_URL`（如 `https://api.deepseek.com/v1/chat/completions`）、`AI_LLM_API_KEY`、`AI_LLM_MODEL`（如 `deepseek-chat`）、`AI_LLM_TIMEOUT`。若所用模型不支持图片输入，请关闭车辆属性识别，仅保留 AI 助手。
+大模型配置（助手与属性识别共用）：`AI_LLM_API_URL`、`AI_LLM_API_KEY`、`AI_LLM_MODEL`、`AI_LLM_TIMEOUT`。后台「系统设置 → AI 设置」中接口地址和模型名均为下拉选择（预置 DeepSeek / 通义千问 / 智谱 GLM / Moonshot Kimi / OpenAI，末项为自定义），API Key 字段旁有「如何申请？」教程弹窗。
+
+**模型选型要点**：
+
+- **文本模型**（用于 AI 助手问答）：`deepseek-chat`、`qwen-plus`、`glm-4-flash`（免费）、`moonshot-v1-8k` 等
+- **视觉模型**（用于车辆属性识别，必须支持图片输入）：`qwen-vl-plus` / `qwen-vl-max`、`glm-4v-flash`（免费）、`gpt-4o` / `gpt-4o-mini`
+- DeepSeek 目前不提供视觉模型；若开启车辆属性识别，需改用上述视觉模型
+- 多数服务商提供新用户免费额度（具体以官网为准）；OpenAI 基本付费
+- 后台会在开启车辆属性识别但选了纯文本模型时给出红色警告
+
+> AI 助手的三个快捷按钮（今日识别量 / 车辆统计 / 过期车辆）直接查本地数据库，**无需配置大模型即可使用**；只有自由输入的问题才走大模型。
 
 图像质检阈值：`AI_QUALITY_MIN_SHARPNESS`（默认 40，越大越严格）、`AI_QUALITY_MAX_OVEREXPOSE`（默认 0.35）、`AI_QUALITY_MIN_BRIGHTNESS`（默认 0.05）。
 
