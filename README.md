@@ -111,6 +111,34 @@ DOCKER_MIRROR=镜像加速域名 bash <(curl -sSL https://gitee.com/dj_rolin/qml
 
 如果镜像源也不可用，请在服务器上自行导入基础镜像或在 `/etc/docker/daemon.json` 配置可用的 `registry-mirrors`。
 
+### 5. 生成自有镜像并推送到 Registry/Harbor
+
+`gitee.com/dj_rolin/qmlpars:latest` 不是标准 Docker Registry 地址；Gitee 代码仓库不能直接当镜像仓库使用。可以使用自建 Registry/Harbor，例如 `reg.jy.wl.gd.cn/qm/qmlpars:latest`。
+
+```bash
+docker login reg.jy.wl.gd.cn
+
+IMAGE_REPO=reg.jy.wl.gd.cn/qm/qmlpars APP_TAG=latest \
+  bash scripts/docker-build.sh runtime push
+
+IMAGE_REPO=reg.jy.wl.gd.cn/qm/qmlpars-builder APP_TAG=latest \
+  bash scripts/docker-build.sh builder push
+```
+
+部署时在 `.env` 中指定：
+
+```env
+RUNTIME_IMAGE=reg.jy.wl.gd.cn/qm/qmlpars:latest
+BUILDER_IMAGE=reg.jy.wl.gd.cn/qm/qmlpars-builder:latest
+```
+
+说明：
+
+- `runtime`：普通运行镜像，不含 Android SDK。
+- `builder`：带 Android SDK/JDK/Gradle，用于后台在线打包 APK。
+- 镜像名格式是 `仓库域名/命名空间/镜像名:标签`，例如 `reg.jy.wl.gd.cn/qm/qmlpars:latest`。
+- 私有仓库需要每台部署机先 `docker login`。
+
 ---
 
 ## 配置说明

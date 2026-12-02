@@ -27,7 +27,7 @@ services:
   qmlpars:
     <<: [*restart-policy]
     profiles: [ "runtime" ]
-    image: djrolin/qmlpars:${APP_TAG:-v1.1.38}-runtime
+    image: ${RUNTIME_IMAGE:-djrolin/qmlpars:v1.1.38-runtime}
     build:
       context: .
       dockerfile: Dockerfile
@@ -70,7 +70,7 @@ services:
   qmlpars-builder:
     <<: [*restart-policy]
     profiles: [ "builder" ]
-    image: djrolin/qmlpars:${APP_TAG:-v1.1.38}-builder
+    image: ${BUILDER_IMAGE:-djrolin/qmlpars:v1.1.38-builder}
     build:
       context: .
       dockerfile: Dockerfile
