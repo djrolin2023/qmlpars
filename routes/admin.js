@@ -145,7 +145,15 @@ module.exports = function (ctx) {
   })
 
   router.get('/api/admin/me', authMiddleware, (req, res) => {
-    res.json({ success: true, data: { user: req.admin.username || 'admin', role: req.admin.role || 'admin', name: req.admin.name || req.admin.username } })
+    // 内置超级管理员（admin_sessions）显示"超级管理员"；普通用户取 users 表真实姓名；均无则回退账号
+    let name = ''
+    if (!req.admin.isUser) {
+      name = '超级管理员'
+    } else if (req.admin.id) {
+      const u = db.prepare('SELECT name FROM users WHERE id = ?').get(req.admin.id)
+      if (u && u.name) name = u.name
+    }
+    res.json({ success: true, data: { user: req.admin.username || 'admin', role: req.admin.role || 'admin', name: name || req.admin.username || 'admin' } })
   })
 
   // 管理员重启服务：依赖 systemd Restart=always 自动拉起
