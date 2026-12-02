@@ -126,13 +126,12 @@ CREATE TABLE IF NOT EXISTS users (
 
 // 兼容旧表：若不存在 validUntil 列则补加
 try {
-  const cols = db.prepare('PRAGMA table_info(vehicles)').all().map(c => c.name)
-  if (!cols.includes('validUntil')) {
-    db.exec('ALTER TABLE vehicles ADD COLUMN validUntil TEXT')
-  }
-  if (!cols.includes('bodyColor')) db.exec('ALTER TABLE vehicles ADD COLUMN bodyColor TEXT')
-  if (!cols.includes('vehicleType')) db.exec('ALTER TABLE vehicles ADD COLUMN vehicleType TEXT')
-  if (!cols.includes('energyType')) db.exec('ALTER TABLE vehicles ADD COLUMN energyType TEXT')
+  // SQLite 列名不区分大小写，必须小写比较，否则 ALTER 会因 duplicate column 抛错并跳过后续列
+  const cols = db.prepare('PRAGMA table_info(vehicles)').all().map(c => c.name.toLowerCase())
+  if (!cols.includes('validuntil')) db.exec('ALTER TABLE vehicles ADD COLUMN validUntil TEXT')
+  if (!cols.includes('bodycolor')) db.exec('ALTER TABLE vehicles ADD COLUMN bodyColor TEXT')
+  if (!cols.includes('vehicletype')) db.exec('ALTER TABLE vehicles ADD COLUMN vehicleType TEXT')
+  if (!cols.includes('energytype')) db.exec('ALTER TABLE vehicles ADD COLUMN energyType TEXT')
 } catch (e) {
   // 忽略（极少数情况下表尚未就绪）
 }

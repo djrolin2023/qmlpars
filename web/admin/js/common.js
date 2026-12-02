@@ -20,6 +20,43 @@ function authHeaders() {
   return h;
 }
 
+// 安全：鉴权图片不用 token 拼 URL（会泄露到访问日志/Referer），改用 fetch + 请求头，
+// 再转成 Blob URL 交给 <img src>，这样 URL 中永远不含长期令牌。
+// 返回 Promise<string|null>，失败返回 null。
+async function authImageBlobUrl(url) {
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { headers: authHeaders(), cache: 'no-store' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  } catch (_) { return null; }
+}
+// 给已有 <img> 元素安全加载鉴权图片（异步替换 src，失败时执行 onerror 回调）
+function loadAuthImage(img, url, onFail) {
+  if (!img) return;
+  if (!url) { if (onFail) onFail(); return; }
+  authImageBlobUrl(url).then(blobUrl => {
+    if (blobUrl) {
+      const prev = img.src;
+      img.src = blobUrl;
+      img.dataset.blobUrl = blobUrl;
+      img.addEventListener('load', () => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); }, { once: true });
+    } else if (onFail) onFail();
+  });
+}
+// 安全下载：带鉴权头 fetch 后以 Blob 触发保存，URL 不含 token
+async function authDownload(url, filename) {
+  const res = await fetch(url, { headers: authHeaders(), cache: 'no-store' });
+  if (!res.ok) throw new Error('下载失败（HTTP ' + res.status + '）');
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objUrl; a.download = filename || 'download';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(objUrl), 30000);
+}
+
 function isNetworkError(e) {
   if (!e) return false;
   const msg = (e.message || '').toString();
@@ -214,6 +251,7 @@ const NAV_ICON_NAMES = {
   'backup.html': 'backup',
   'buildapp.html': 'buildapp',
   'syslog.html': 'syslog',
+  'ai-assistant.html': 'ai',
   'settings.html': 'setting',
   'about.html': 'about'
 };
@@ -343,11 +381,15 @@ async function loadSiteFooter() {
   } catch (e) { /* 保持空白 */ }
   const icpPart = icpNo ? `<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">${escapeHtml(icpNo)}</a>` : '';
   const code = policeNo ? normalizePoliceCode(policeNo) : '';
-  const pLink = policeUrl && policeUrl.indexOf('#') < 0
-    ? policeUrl + (code ? '?code=' + encodeURIComponent(code) : '')
-    : 'https://beian.mps.gov.cn/#/query/webSearch' + (code ? '?code=' + encodeURIComponent(code) : '');
+  // 安全：备案链接必须限定 http/https，禁止 javascript: 等危险协议；写入属性前统一转义
+  let safePoliceUrl = 'https://beian.mps.gov.cn/#/query/webSearch';
+  try {
+    const u = new URL(policeUrl || safePoliceUrl, location.href);
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname) safePoliceUrl = u.href;
+  } catch (_) {}
+  if (safePoliceUrl.indexOf('#') < 0) safePoliceUrl += (code ? '?code=' + encodeURIComponent(code) : '');
   const policePart = policeNo
-    ? `<a href="${pLink}" target="_blank" rel="noopener" class="police-link"><img src="/static/images/police.png" class="police" alt="公安备案"> ${escapeHtml(policeNo)}</a>`
+    ? `<a href="${escapeHtml(safePoliceUrl)}" target="_blank" rel="noopener" class="police-link"><img src="/static/images/police.png" class="police" alt="公安备案"> ${escapeHtml(policeNo)}</a>`
     : '';
   el.innerHTML =
     '© ' + year + ' 乾明工作室 版权所有 | 技术支持：乾明' +

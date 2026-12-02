@@ -4,8 +4,12 @@ const axios = require('axios')
 const { normalizePlate } = require('../plate')
 const { isVehicleValid } = require('../routes/common')
 
+// 仅校验凭证，不含功能总开关；各功能自行判断自己的 ENABLED。
+function hasCredentials(config) {
+  return !!(config && config.AI_LLM_API_URL && config.AI_LLM_API_KEY)
+}
 function isConfigured(config) {
-  return !!(config && config.AI_LLM_ENABLED && config.AI_LLM_API_URL && config.AI_LLM_API_KEY)
+  return !!(config && config.AI_LLM_ENABLED && hasCredentials(config))
 }
 
 function parseJsonLoose(text) {
@@ -19,7 +23,7 @@ function parseJsonLoose(text) {
 }
 
 async function callLlm(messages, config, options = {}) {
-  if (!isConfigured(config)) throw new Error('大模型未配置')
+  if (!hasCredentials(config)) throw new Error('大模型未配置')
   const payload = {
     model: config.AI_LLM_MODEL || 'deepseek-chat',
     messages,
@@ -119,4 +123,4 @@ async function assistantAnswer(question, config, db) {
   return { answer, intent: intent ? intent.intent : 'unknown', context }
 }
 
-module.exports = { isConfigured, callLlm, parseJsonLoose, assistantAnswer }
+module.exports = { isConfigured, hasCredentials, callLlm, parseJsonLoose, assistantAnswer }

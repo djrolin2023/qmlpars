@@ -274,12 +274,22 @@ server {
   }
 
   function pubHash(file, isCert) {
-    const q = JSON.stringify(file)
-    const cmd = isCert
-      ? 'openssl x509 -in ' + q + ' -noout -pubkey 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | openssl dgst -sha256'
-      : 'openssl pkey -in ' + q + ' -pubout -outform DER 2>/dev/null | openssl dgst -sha256'
-    const r = run('sh', ['-c', cmd])
-    return r.ok ? r.out.trim() : ''
+    // 不用 sh -c 拼接路径：避免文件名中的 $()/反引号/引号造成命令注入。
+    // 三步管道全部走 execFileSync + 参数数组，中间 DER 以 Buffer 传递。
+    try {
+      const pub = execFileSync('openssl',
+        isCert
+          ? ['x509', '-in', file, '-noout', '-pubkey']
+          : ['pkey', '-in', file, '-pubout'],
+        { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] })
+      const der = execFileSync('openssl', ['pkey', '-pubin', '-outform', 'DER'],
+        { input: pub, timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] })
+      const hash = execFileSync('openssl', ['dgst', '-sha256'],
+        { input: der, encoding: 'utf8', timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] })
+      return String(hash || '').trim()
+    } catch (_) {
+      return ''
+    }
   }
 
   router.post('/api/admin/domain/certbot/install', ...roleGate('admin'), (req, res) => {

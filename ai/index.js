@@ -4,5 +4,6 @@ module.exports = {
   preprocessForOcr: require('./preprocess').preprocessForOcr,
   assistantAnswer: require('./llm').assistantAnswer,
   isLlmConfigured: require('./llm').isConfigured,
+  hasLlmCredentials: require('./llm').hasCredentials,
   recognizeAttributes: require('./vehicleAttr').recognizeAttributes
 }

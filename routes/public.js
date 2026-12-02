@@ -49,21 +49,25 @@ module.exports = function (ctx) {
     const password = String((req.body && req.body.password) || '')
     if (!account || !password) return res.status(400).json({ success: false, message: '请输入账号和密码' })
 
-    // 登录失败锁定：防止账号/手机号被暴力破解（时间窗口直接在 SQL 内用本地时计算，避免 JS 日期格式化差异）
-    const fails = db.prepare(
-      "SELECT COUNT(*) AS c FROM login_attempts WHERE username = ? AND success = 0 AND createdAt > datetime('now','localtime', ? || ' minutes')"
-    ).get(account, String(-config.LOCK_MINUTES))
-    if (fails.c >= config.MAX_LOGIN_FAILS) {
-      return res.status(429).json({ success: false, message: `失败次数过多，请 ${config.LOCK_MINUTES} 分钟后再试` })
-    }
-
-    // 1) 优先匹配普通用户表
+    // 1) 先解析用户身份（不依赖提交的字符串形式），再用规范身份做失败计数，
+    // 防止攻击者轮换 username / 手机号 / 数字 ID 绕过锁定
     let user
     if (/^\d+$/.test(account)) {
       user = db.prepare('SELECT * FROM users WHERE phone = ?').get(account)
       if (!user) user = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(account))
     } else {
       user = db.prepare('SELECT * FROM users WHERE username = ?').get(account)
+    }
+    const isAdminAccount = (account === config.ADMIN_USERNAME || account === 'admin')
+    // 规范身份键：普通用户用 userId，管理员用固定 'admin'，未知账号用原始字符串
+    const lockKey = user ? ('u' + user.id) : (isAdminAccount ? 'admin' : ('raw:' + account))
+
+    // 登录失败锁定：时间窗口直接在 SQL 内用本地时计算
+    const fails = db.prepare(
+      "SELECT COUNT(*) AS c FROM login_attempts WHERE username = ? AND success = 0 AND createdAt > datetime('now','localtime', ? || ' minutes')"
+    ).get(lockKey, String(-config.LOCK_MINUTES))
+    if (fails.c >= config.MAX_LOGIN_FAILS) {
+      return res.status(429).json({ success: false, message: `失败次数过多，请 ${config.LOCK_MINUTES} 分钟后再试` })
     }
     if (user && verifyPassword(password, user.password_hash)) {
       const token = genUserToken()
@@ -72,7 +76,8 @@ module.exports = function (ctx) {
       enforceDeviceLimit(user.id, req)
       db.prepare('INSERT INTO user_sessions (token, userId, username, ip, ua, expireAt) VALUES (?,?,?,?,?,?)')
         .run(token, user.id, user.username, req.ip || null, (req.headers['user-agent'] || '').slice(0, 255), expireAt)
-      db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(account, 1, req.ip || null)
+      db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(lockKey, 1, req.ip || null)
+      db.prepare('DELETE FROM login_attempts WHERE username = ? AND success = 0').run(lockKey)
       return res.json({ success: true, data: { token, userId: user.id, username: user.username, name: user.name || '', role: user.role, loginIp: req.ip || '' } })
     }
 
@@ -87,12 +92,13 @@ module.exports = function (ctx) {
         enforceDeviceLimit(0, req)
         db.prepare('INSERT INTO user_sessions (token, userId, username, ip, ua, expireAt) VALUES (?,?,?,?,?,?)')
           .run(token, 0, 'admin', req.ip || null, (req.headers['user-agent'] || '').slice(0, 255), expireAt)
-        db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(account, 1, req.ip || null)
+        db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(lockKey, 1, req.ip || null)
+        db.prepare('DELETE FROM login_attempts WHERE username = ? AND success = 0').run(lockKey)
         return res.json({ success: true, data: { token, userId: 0, username: 'admin', name: '管理员', role: 'admin', loginIp: req.ip || '' } })
       }
     }
 
-    db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(account, 0, req.ip || null)
+    db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(lockKey, 0, req.ip || null)
     return res.status(401).json({ success: false, message: '账号或密码错误' })
   })
 
@@ -138,7 +144,9 @@ module.exports = function (ctx) {
       if (!verifyPassword(oldPassword, user.password_hash)) return res.status(403).json({ success: false, message: '当前密码错误' })
       const newHash = hashPassword(newPassword)
       db.prepare('UPDATE users SET password_hash = ?, updatedAt = datetime("now","localtime") WHERE id = ?').run(newHash, user.id)
-      res.json({ success: true, message: '密码已修改' })
+      // 改密后使本人全部旧会话失效，避免旧 token 继续可用
+      db.prepare('DELETE FROM user_sessions WHERE userId = ?').run(user.id)
+      res.json({ success: true, message: '密码已修改，请重新登录' })
     } catch (e) {
       res.status(500).json({ success: false, message: '修改失败：' + e.message })
     }
@@ -214,19 +222,34 @@ module.exports = function (ctx) {
           if (c) ocrB64 = c
         } catch (_) {}
       }
-      // 并发去重：同一张图指纹（base64/url）复用一次识别，避免多通道并行触发各家限速竞态
+      // 并发去重：同一张图指纹（base64/url）复用一次识别
       const ocrKey = ocrB64 || imageUrl || ('rand' + Date.now() + Math.random())
       result = await withOcrLock(ocrKey, async () => {
-        // 并行竞速：同时发起所有已启用通道，取第一个成功结果，避免串行等待首通道超时
-        const settled = await Promise.allSettled(channels.map(([name, fn]) => fn(ocrB64, imageUrl).then(r => ({ name, r }))))
-        for (const s of settled) {
-          if (s.status === 'fulfilled' && s.value && s.value.r) {
-            return { result: s.value.r, source: s.value.name }
-          } else if (s.status === 'rejected') {
-            lastErr = s.reason
-          }
-        }
-        return null
+        // 并行竞速：首通道成功后立即 abort 其余请求，避免继续消耗配额
+        const controller = new AbortController()
+        const signal = controller.signal
+        return new Promise(resolve => {
+          let settled = false
+          let err = null
+          let remaining = channels.length
+          channels.forEach(([name, fn]) => {
+            fn(ocrB64, imageUrl, signal).then(r => {
+              if (!settled) {
+                settled = true
+                controller.abort() // 取消其余通道，节省配额
+                resolve({ result: r, source: name })
+              }
+            }).catch(e => {
+              err = e
+              remaining--
+              if (remaining === 0 && !settled) {
+                settled = true
+                lastErr = err
+                resolve(null)
+              }
+            })
+          })
+        })
       })
       if (result) { result = result.result; source = result.source }
       if (!result || !result.plateNo) {
@@ -261,7 +284,7 @@ module.exports = function (ctx) {
         }
       }
       // 车辆属性识别：异步执行，不拖慢识别响应；结果写入日志并回写车辆档案
-      if (config.AI_ATTR_ENABLED && ai.isLlmConfigured(config) && snapFile) {
+      if (config.AI_ATTR_ENABLED && ai.hasLlmCredentials(config) && snapFile) {
         const attrPath = path.join(ctx.SNAP_DIR, snapFile)
         setImmediate(async () => {
           try {
@@ -269,8 +292,16 @@ module.exports = function (ctx) {
             if (!attrs) return
             if (logId) db.prepare('UPDATE recognition_logs SET aiAttrs=? WHERE id=?').run(JSON.stringify(attrs), logId)
             if (vehicle && vehicle.id) {
-              db.prepare('UPDATE vehicles SET bodyColor=?, vehicleType=?, energyType=? WHERE id=?')
-                .run(attrs.bodyColor || null, attrs.vehicleType || null, attrs.energyType || null, vehicle.id)
+              // 安全：只更新模型实际识别出的非空字段，避免把管理员已有数据清空
+              const updates = []
+              const vals = []
+              for (const k of ['bodyColor', 'vehicleType', 'energyType']) {
+                if (attrs[k]) { updates.push(k + '=?'); vals.push(attrs[k]) }
+              }
+              if (updates.length) {
+                vals.push(vehicle.id)
+                db.prepare(`UPDATE vehicles SET ${updates.join(',')} WHERE id=?`).run(...vals)
+              }
             }
           } catch (e) { console.error('[ai] 属性识别结果更新失败:', e.message) }
         })

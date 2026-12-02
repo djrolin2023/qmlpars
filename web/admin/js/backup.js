@@ -45,19 +45,10 @@ function renderBackupRows(list) {
   }).join('');
 }
 
-function downloadBackup(file) {
+async function downloadBackup(file) {
   try {
-    const h = authHeaders();
-    const token = h['x-admin-token'] || '';
-    const url = '/api/admin/backup/download?file=' + encodeURIComponent(file) +
-      (token ? '&token=' + encodeURIComponent(token) : '');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = file;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    // 安全：不再把 token 拼进下载 URL，改为带鉴权头 fetch + Blob 保存
+    await authDownload('/api/admin/backup/download?file=' + encodeURIComponent(file), file);
   } catch (e) {
     toast(e.message || '下载失败', 'error');
   }

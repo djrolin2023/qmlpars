@@ -2,7 +2,7 @@
 // 复用管理助手的大模型配置，独立开关；失败时返回 null，不影响车牌识别主结果。
 const fs = require('fs')
 const path = require('path')
-const { callLlm, isConfigured, parseJsonLoose } = require('./llm')
+const { callLlm, hasCredentials, parseJsonLoose } = require('./llm')
 
 function clean(v) {
   if (v == null) return ''
@@ -13,7 +13,7 @@ function clean(v) {
 
 async function recognizeAttributes(filePath, config) {
   try {
-    if (!config || !config.AI_ATTR_ENABLED || !isConfigured(config)) return null
+    if (!config || !config.AI_ATTR_ENABLED || !hasCredentials(config)) return null
     if (!filePath || !fs.existsSync(filePath)) return null
 
     let imageBase64 = null
@@ -33,7 +33,7 @@ async function recognizeAttributes(filePath, config) {
         },
         { type: 'image_url', image_url: { url: `data:${mime};base64,${imageBase64}` } }
       ]
-    }], config, { jsonMode: true, temperature: 0 })
+    }], config, { jsonMode: false, temperature: 0 })
 
     const obj = parseJsonLoose(text)
     if (!obj) return null

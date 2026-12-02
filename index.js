@@ -36,6 +36,9 @@ app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-token, x-admin-token')
   res.setHeader('Access-Control-Max-Age', '86400')
+  // 安全：token 会随图片 URL 出现在 <img src>，禁止 Referer 外带令牌
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
   if (req.method === 'OPTIONS') return res.status(204).end()
   next()
 })
@@ -73,7 +76,19 @@ const storage = multer.diskStorage({
     cb(null, crypto.randomBytes(16).toString('hex') + ext)
   }
 })
-const upload = multer({ storage, limits: { fileSize: 10 * 1024 * 1024 } })
+// 安全：仅允许常见图片类型，防止上传 .html/.svg/.js 造成存储型 XSS
+const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
+const ALLOWED_IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp'])
+const upload = multer({
+  storage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase()
+    const ok = ALLOWED_IMAGE_MIME.has(file.mimetype) && ALLOWED_IMAGE_EXT.has(ext)
+    if (ok) return cb(null, true)
+    cb(new Error('仅支持 JPG / PNG / GIF / WebP 图片'))
+  }
+})
 
 // ---------- 工具函数 ----------
 function nowLocal() { return new Date().toLocaleString('sv') }
@@ -82,6 +97,21 @@ function genToken() { return crypto.randomBytes(24).toString('hex') }
 // 后台鉴权：同时接受 管理员会话(admin_sessions) 与 普通用户会话(user_sessions)
 // - admin_sessions：固定为超级管理员，role='admin'
 // - user_sessions：role 取自 users 表（admin/manager/user）
+// 安全兜底：任何 /api/admin/ 路径默认要求 manager 及以上角色，防止路由漏挂 roleGate 导致垂直越权。
+// 例外：/api/admin/me、/api/admin/logout、/api/admin/change-password 供本人使用；
+//       /api/admin/vehicles 的 POST（新增）允许普通用户，编辑在路由内单独校验。
+const ADMIN_USER_ALLOW = new Set(['/api/admin/me', '/api/admin/logout', '/api/admin/change-password'])
+function enforceAdminRole(req, res, admin) {
+  if (!req.path.startsWith('/api/admin/')) return false
+  if (ADMIN_USER_ALLOW.has(req.path)) return false
+  if (req.path === '/api/admin/vehicles' && req.method === 'POST') return false
+  if (req.path === '/api/admin/vehicles/departments' && req.method === 'GET') return false
+  if (admin.role !== 'admin' && admin.role !== 'manager') {
+    res.status(403).json({ success: false, message: '权限不足：该操作需要管理员权限' })
+    return true
+  }
+  return false
+}
 function authMiddleware(req, res, next) {
   let token = req.headers['x-admin-token'] || req.query.token || req.body.token
   if (!token && req.headers['authorization']) {
@@ -96,7 +126,9 @@ function authMiddleware(req, res, next) {
       db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token)
       return res.status(401).json({ success: false, message: '登录已过期' })
     }
-    req.admin = { id: 0, username: adminRow.username, name: adminRow.username, role: 'admin', token: adminRow.token, isUser: false }
+    const admin = { id: 0, username: adminRow.username, name: adminRow.username, role: 'admin', token: adminRow.token, isUser: false }
+    req.admin = admin
+    if (enforceAdminRole(req, res, admin)) return
     return next()
   }
   // 2) 普通用户会话（含用普通用户账号登录的后台角色：超级管理员/普通管理员/普通用户）
@@ -112,7 +144,9 @@ function authMiddleware(req, res, next) {
       const u = db.prepare('SELECT role FROM users WHERE username = ?').get(userRow.username)
       role = (u && u.role) || 'user'
     }
-    req.admin = { id: userRow.userId, username: userRow.username, name: userRow.username, role, token: userRow.token, isUser: true }
+    const admin = { id: userRow.userId, username: userRow.username, name: userRow.username, role, token: userRow.token, isUser: true }
+    req.admin = admin
+    if (enforceAdminRole(req, res, admin)) return
     return next()
   }
   return res.status(401).json({ success: false, message: '登录已失效' })
@@ -175,8 +209,9 @@ function logRecognition(plateNo, source, confidence, result, channel, image, use
         `SELECT id FROM recognition_logs WHERE plateNo=? AND channel=? AND createdAt >= datetime('now','localtime','-${DEDUP_WINDOW_SEC} seconds') LIMIT 1`
       ).get(norm, ch)
       if (dupRow) {
-        // 命中去重：不重复写库，直接返回（仍保留本次识别结果供调用方）
-        return { deduped: true }
+        // 命中去重：不重复写库，但更新最新识别时间，避免 lastScanAt / 在场车辆时间滞后
+        db.prepare("UPDATE recognition_logs SET createdAt = datetime('now','localtime') WHERE id = ?").run(dupRow.id)
+        return { deduped: true, id: dupRow.id }
       }
     }
     // 2) 黑白名单标记
@@ -245,7 +280,7 @@ fs.mkdirSync(staticDir, { recursive: true })
 //       反而导致旧 h5-vehicles.html（含 location.replace('/admin/login.html')）被执行、跳后台。
 //       子页面统一由父页 iframe 的 src 直接带 ?v= 参数请求（见 web/h5/index.html），服务器直接返回 200 新版。
 // 每次修复前端后把 CACHE_BUST 改新值即可全量刷新入口，无需动 version.json。
-const CACHE_BUST = '20261130h'
+const CACHE_BUST = '20261202a'
 function vBust(){
   return function(req, res, next){
     if((req.path === '' || req.path === '/') && !req.query.v){
@@ -343,7 +378,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`[qmlpars] 腾讯 OCR: ${config.TENCENT_ENABLED ? '已启用' : '未配置'}`)
   // .env 权限告警：含管理员初始密码/密钥，若组或其他用户可读存在泄露风险
   try {
-    const envPath = path.join(ROOT, '.env')
+    const envPath = path.join(__dirname, '.env')
     if (fs.existsSync(envPath)) {
       const mode = fs.statSync(envPath).mode & 0o077
       if (mode !== 0) console.warn('[安全告警] .env 文件权限过宽（应为 0600），建议执行: chmod 600 .env')

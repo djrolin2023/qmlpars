@@ -4,6 +4,7 @@ module.exports = function (ctx) {
   const fs = require('fs')
   const path = require('path')
   const os = require('os')
+  const crypto = require('crypto')
   const { router, db, config, upload, authMiddleware, roleGate } = ctx
   const { normalizePlate, toPlateKey } = require('../plate')
   const { hashPassword, verifyPassword } = require('../auth')
@@ -159,7 +160,7 @@ module.exports = function (ctx) {
   // 3.1 系统操作日志
   router.get('/api/admin/sys-logs', authMiddleware, (req, res) => {
     const action = req.query.action
-    const page = Math.max(1, Number(req.query.page) || 1)
+    const page = Math.min(10000, Math.max(1, parseInt(req.query.page) || 1))
     const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20))
     const wheres = []
     const params = []
@@ -187,7 +188,7 @@ module.exports = function (ctx) {
     const channel = req.query.channel
     const start = req.query.start
     const end = req.query.end
-    const page = Math.max(1, Number(req.query.page) || 1)
+    const page = Math.min(10000, Math.max(1, parseInt(req.query.page) || 1))
     const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20))
     const wheres = []
     const params = []
@@ -658,7 +659,9 @@ module.exports = function (ctx) {
   // 7. 退出登录
   router.post('/api/admin/logout', authMiddleware, (req, res) => {
     const op = req.admin.username || 'admin'
+    // 同时清理两张会话表：admin_sessions 与 user_sessions 都可能承载后台登录态
     db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(req.admin.token)
+    db.prepare('DELETE FROM user_sessions WHERE token = ?').run(req.admin.token)
     ctx.addSysLog('退出登录', op, null, op, req.ip)
     res.json({ success: true })
   })
@@ -675,8 +678,9 @@ module.exports = function (ctx) {
     const hashed = hashPassword(newPassword)
     config.dbSet('ADMIN_PASSWORD_HASH', hashed)
     config.dbSet('ADMIN_PASSWORD', '')
-    // 使管理员旧会话立即失效，强制重新登录
+    // 使管理员旧会话立即失效，强制重新登录（两张会话表都要清）
     try { db.prepare("DELETE FROM user_sessions WHERE username = ?").run(config.ADMIN_USERNAME) } catch (e) {}
+    try { db.prepare("DELETE FROM admin_sessions WHERE username = ?").run(config.ADMIN_USERNAME) } catch (e) {}
     ctx.addSysLog('修改密码', config.ADMIN_USERNAME, null, config.ADMIN_USERNAME, req.ip)
     res.json({ success: true, message: '密码已修改，请重新登录' })
   })
@@ -689,7 +693,7 @@ module.exports = function (ctx) {
     res.json({ success: true, data: [adminVirtual, ...rows] })
   })
   // 在线设备：列出所有有效用户会话（含来源 IP、设备、登录时间），用于用户管理页展示
-  router.get('/api/admin/user-sessions', ...roleGate('admin', 'manager'), (req, res) => {
+  router.get('/api/admin/user-sessions', ...roleGate('admin'), (req, res) => {
     const now = new Date().toLocaleString('sv')
     const rows = db.prepare(
       `SELECT s.token, s.userId, s.username, s.ip, s.ua,
@@ -699,8 +703,9 @@ module.exports = function (ctx) {
        WHERE datetime(s.expireAt) >= datetime(?)
        ORDER BY s.userId ASC, datetime(s.createdAt) ASC`
     ).all(now)
+    // 安全：绝不把原始会话 token 下发到前端/DOM。用 sha256 指纹作为强制下线的标识。
     const list = rows.map(r => ({
-      token: r.token,
+      token: crypto.createHash('sha256').update(r.token).digest('hex').slice(0, 16),
       userId: r.userId,
       username: r.username,
       ip: r.ip || '',
@@ -711,13 +716,15 @@ module.exports = function (ctx) {
     }))
     res.json({ success: true, data: { maxDevices: config.MAX_USER_DEVICES || 3, sessions: list } })
   })
-  // 强制下线某设备会话
-  router.delete('/api/admin/user-sessions/:token', ...roleGate('admin', 'manager'), (req, res) => {
-    const token = req.params.token
-    const row = db.prepare('SELECT username FROM user_sessions WHERE token = ?').get(token)
-    if (!row) return res.json({ success: true, message: '该会话已不存在' })
-    db.prepare('DELETE FROM user_sessions WHERE token = ?').run(token)
-    ctx.addSysLog('强制下线', row.username, '踢出设备会话', req.admin.username, req.ip)
+  // 强制下线某设备会话（路径参数为 token 的 sha256 指纹，避免原始 token 出现在 URL/日志）
+  router.delete('/api/admin/user-sessions/:token', ...roleGate('admin'), (req, res) => {
+    const fingerprint = String(req.params.token || '').slice(0, 16)
+    if (!fingerprint) return res.status(400).json({ success: false, message: '缺少会话标识' })
+    const rows = db.prepare('SELECT token, username FROM user_sessions').all()
+    const hit = rows.find(r => crypto.createHash('sha256').update(r.token).digest('hex').slice(0, 16) === fingerprint)
+    if (!hit) return res.json({ success: true, message: '该会话已不存在' })
+    db.prepare('DELETE FROM user_sessions WHERE token = ?').run(hit.token)
+    ctx.addSysLog('强制下线', hit.username, '踢出设备会话', req.admin.username, req.ip)
     res.json({ success: true, message: '已强制下线' })
   })
   router.post('/api/admin/users', ...roleGate('admin', 'manager'), (req, res) => {
@@ -783,7 +790,7 @@ module.exports = function (ctx) {
     ctx.addSysLog('删除用户', u.username, null, req.admin.username, req.ip)
     res.json({ success: true, message: '已删除用户：' + (u.name || u.username) })
   })
-  router.post('/api/admin/users/reset-password', ...roleGate('admin', 'manager'), (req, res) => {
+  router.post('/api/admin/users/reset-password', ...roleGate('admin'), (req, res) => {
     const id = Number((req.body && req.body.id))
     const password = String((req.body && req.body.password) || '')
     if (!password || password.length < 6) return res.status(400).json({ success: false, message: '新密码至少 6 位' })

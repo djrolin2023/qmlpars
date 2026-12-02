@@ -402,9 +402,8 @@ async function loadVehicles() {
     vState.total = r.total || 0;
     vRows = {};
     list.forEach(v => {
-      // 仅当后端 photo 字段有值时才生成 photoUrl；无照片直接显示占位，避免 404 破图
-      // 通过 ?token= 附带 admin token，使 <img> 能访问需鉴权的照片接口
-      v.photoUrl = (v.photo && v.id) ? '/api/vehicles/' + v.id + '/photo?token=' + encodeURIComponent(getToken() || '') : '';
+      // 安全：不在 URL 中附带 token，photoUrl 保持裸路径，加载时用 fetch + 鉴权头
+      v.photoUrl = (v.photo && v.id) ? '/api/vehicles/' + v.id + '/photo' : '';
       vRows[v.id] = v;
     });
 
@@ -417,7 +416,7 @@ async function loadVehicles() {
         const checked = selectedIds.has(v.id) ? 'checked' : '';
         return `<tr>
           <td><input type="checkbox" class="row-check" value="${v.id}" ${checked}></td>
-          <td>${v.photoUrl ? '<img class="thumb" src="' + esc(v.photoUrl) + '" onclick="zoomPhoto(\'' + esc(v.photoUrl) + '\')">' : '<span class="no-photo">未上传车辆照片</span>'}</td>
+          <td>${v.photoUrl ? '<img class="thumb" src="" data-photo="' + esc(v.photoUrl) + '" alt="车辆照片">' : '<span class="no-photo">未上传车辆照片</span>'}</td>
           <td>${formatPlateCell(v.plateNo)}</td>
           <td>${esc(v.owner || '')}</td>
           <td>${esc(v.phone || '')}</td>
@@ -431,6 +430,14 @@ async function loadVehicles() {
           </td>
         </tr>`;
       }).join('');
+      // 安全：异步加载照片（fetch + 鉴权头 → Blob URL），点击放大
+      tbody.querySelectorAll('img[data-photo]').forEach(img => {
+        loadAuthImage(img, img.getAttribute('data-photo'));
+        img.style.cursor = 'zoom-in';
+        img.addEventListener('click', () => {
+          if (img.dataset.blobUrl) window.open(img.dataset.blobUrl, '_blank');
+        });
+      });
       tbody.querySelectorAll('input.row-check').forEach(cb => {
         cb.addEventListener('change', () => {
           const id = Number(cb.value);
@@ -487,11 +494,20 @@ function renderDepSuggest() {
   const box = document.getElementById('dep-suggest');
   if (!box) return;
   const list = depSuggestions.filter(d => !depTags.includes(d));
-  box.innerHTML = list.length
-    ? '<span class="muted suggest-tip">常用部门：</span>' + list.map(t =>
-        '<span class="tag suggest" onclick="addDepTag(\'' + esc(t).replace(/'/g, "\\'") + '\')" title="点击添加">' + esc(t) + '</span>'
-      ).join('')
-    : '';
+  // 安全：不用内联 onclick 拼接动态数据（esc() 先转 ' 为 &#39;，后续 replace 会失效导致 XSS）
+  box.innerHTML = '';
+  const tip = document.createElement('span');
+  tip.className = 'muted suggest-tip';
+  tip.textContent = '常用部门：';
+  box.appendChild(tip);
+  list.forEach(t => {
+    const el = document.createElement('span');
+    el.className = 'tag suggest';
+    el.title = '点击添加';
+    el.textContent = t;
+    el.addEventListener('click', () => addDepTag(t));
+    box.appendChild(el);
+  });
 }
 function addDepTag(name) {
   name = name.trim();
@@ -508,9 +524,19 @@ function removeDepTag(name) {
 function renderDepTags() {
   const box = document.getElementById('dep-tags');
   if (!box) return;
-  box.innerHTML = depTags.map(t =>
-    '<span class="tag removable">' + esc(t) + ' <a href="javascript:void(0)" onclick="removeDepTag(\'' + esc(t).replace(/'/g, "\\'") + '\')" title="删除">×</a></span>'
-  ).join('');
+  box.innerHTML = '';
+  depTags.forEach(t => {
+    const el = document.createElement('span');
+    el.className = 'tag removable';
+    el.appendChild(document.createTextNode(t + ' '));
+    const del = document.createElement('a');
+    del.href = 'javascript:void(0)';
+    del.title = '删除';
+    del.textContent = '×';
+    del.addEventListener('click', (e) => { e.preventDefault(); removeDepTag(t); });
+    el.appendChild(del);
+    box.appendChild(el);
+  });
 }
 
 function openAdd() {
@@ -556,10 +582,10 @@ function editVehicle(id) {
   dpStart = rng.start; dpEnd = rng.end;
   toggleValidUntilClear();
   // 预览用相对路径，不依赖 config.BASE_URL（避免内外网不一致导致破图）
-  // 必须附带 ?token=，否则 <img> 无法携带鉴权头，照片接口返回 401 导致编辑时图片不显示
-  photoUrl = v.photo ? ('/api/vehicles/' + v.id + '/photo?token=' + encodeURIComponent(getToken() || '')) : '';
+  // 安全：裸路径 + 鉴权头 fetch，不在 URL 中泄露 token
+  photoUrl = v.photo ? ('/api/vehicles/' + v.id + '/photo') : '';
   photoUploaded = false; photoRemoteUrl = '';
-  if (photoUrl) showPhotoDone(photoUrl);
+  if (photoUrl) showPhotoDone(photoUrl, true);
   else showPhotoEmpty();
   document.getElementById('modal').classList.add('show');
   updatePlateArea(document.getElementById('f-plate').value);
@@ -687,9 +713,10 @@ function pickPhoto(f) {
     .then(r => {
       if (!r.success) throw new Error(r.message || '上传失败');
       photoRemoteUrl = r.url;       // 提交给后端的 URL（服务器返回的绝对地址）
-      photoUrl = withToken(r.url);  // 预览/识别用带令牌的 URL，防止 401 破图
+      photoUrl = r.url;
       photoUploaded = true;         // 标记本次确实重新上传了
-      showPhotoDone(photoUrl);
+      // 上传接口返回的是 /uploads/... 路径，仍需鉴权头访问
+      showPhotoDone(photoUrl, true);
     })
     .catch(e => { showPhotoEmpty(); toast('上传失败：' + e.message); });
   ocrP.catch(() => {});
@@ -754,12 +781,14 @@ function showPhotoLoading() {
   document.getElementById('v-photo-done').style.display = 'none';
   document.getElementById('v-photo-loading').style.display = '';
 }
-function showPhotoDone(url) {
+function showPhotoDone(url, isAuth) {
   document.getElementById('v-photo-empty').style.display = 'none';
   document.getElementById('v-photo-loading').style.display = 'none';
   const done = document.getElementById('v-photo-done');
   done.style.display = '';
-  document.getElementById('v-photo-img').src = url;
+  const img = document.getElementById('v-photo-img');
+  if (isAuth) loadAuthImage(img, url);
+  else img.src = url;
 }
 
 // ---------- 大图预览 ----------

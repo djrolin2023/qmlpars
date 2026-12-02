@@ -82,22 +82,53 @@ function initSettings() {
     CUSTOM_OCR_PLATE_FIELD: 'plateNo',
     CUSTOM_OCR_CONFIDENCE_FIELD: 'confidence',
     CUSTOM_OCR_COLOR_FIELD: 'color',
-    AI_QUALITY_ENABLED: '0（开启填 1）',
+    AI_QUALITY_ENABLED: '',
     AI_QUALITY_MIN_SHARPNESS: '40',
     AI_QUALITY_MAX_OVEREXPOSE: '0.35',
     AI_QUALITY_MIN_BRIGHTNESS: '0.05',
-    AI_PREPROCESS_ENABLED: '0（开启填 1）',
+    AI_PREPROCESS_ENABLED: '',
     AI_PREPROCESS_AUTOCONTRAST: '1',
     AI_PREPROCESS_SHARPEN: '1',
     AI_PREPROCESS_CROP: '留空不裁剪；例：0,45,100,55 表示只保留下方 55%',
-    AI_LLM_ENABLED: '0（开启填 1）',
+    AI_LLM_ENABLED: '',
     AI_LLM_API_URL: 'https://api.deepseek.com/v1/chat/completions',
     AI_LLM_API_KEY: '留空则不修改已保存的密钥',
     AI_LLM_MODEL: 'deepseek-chat',
     AI_LLM_TIMEOUT: '20000',
-    AI_ATTR_ENABLED: '0（开启填 1）'
+    AI_ATTR_ENABLED: ''
   }
   const allKeys = [...GROUPS.site, ...GROUPS.icp, ...GROUPS.img, ...GROUPS.ocr, ...GROUPS.ai]
+
+  // ===== AI 设置专用控件配置 =====
+  // 开关类 → 下拉"开启 / 关闭"
+  const AI_SWITCH_KEYS = new Set(['AI_QUALITY_ENABLED', 'AI_PREPROCESS_ENABLED', 'AI_PREPROCESS_AUTOCONTRAST',
+    'AI_PREPROCESS_SHARPEN', 'AI_LLM_ENABLED', 'AI_ATTR_ENABLED'])
+  // 数值类 → 滑块（min/max/step）
+  const AI_SLIDERS = {
+    AI_QUALITY_MIN_SHARPNESS: { min: 0, max: 200, step: 1, unit: '' },
+    AI_QUALITY_MAX_OVEREXPOSE: { min: 0, max: 1, step: 0.01, unit: '' },
+    AI_QUALITY_MIN_BRIGHTNESS: { min: 0, max: 1, step: 0.01, unit: '' }
+  }
+  // 大模型接口地址预置（最后一项"自定义"）
+  const LLM_URL_PRESETS = [
+    { label: 'DeepSeek', value: 'https://api.deepseek.com/v1/chat/completions' },
+    { label: '通义千问（兼容模式）', value: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions' },
+    { label: '智谱 GLM', value: 'https://open.bigmodel.cn/api/paas/v4/chat/completions' },
+    { label: 'Moonshot Kimi', value: 'https://api.moonshot.cn/v1/chat/completions' },
+    { label: 'OpenAI', value: 'https://api.openai.com/v1/chat/completions' }
+  ]
+  // 大模型名称预置（与地址联动，最后一项"自定义"）
+  const LLM_MODEL_PRESETS = [
+    { label: 'DeepSeek Chat', value: 'deepseek-chat', url: 'api.deepseek.com' },
+    { label: 'DeepSeek Reasoner', value: 'deepseek-reasoner', url: 'api.deepseek.com' },
+    { label: '通义千问 Plus', value: 'qwen-plus', url: 'dashscope.aliyuncs.com' },
+    { label: '通义千问 Max', value: 'qwen-max', url: 'dashscope.aliyuncs.com' },
+    { label: '智谱 GLM-4', value: 'glm-4', url: 'open.bigmodel.cn' },
+    { label: 'Moonshot v1-8K', value: 'moonshot-v1-8k', url: 'api.moonshot.cn' },
+    { label: 'OpenAI GPT-4o', value: 'gpt-4o', url: 'api.openai.com' }
+  ]
+  const CUSTOM = '__custom__'
+
   const store = {} // key -> {value, secret, image}
 
   let uploaded = {} // image key -> 已上传的 url（pending）
@@ -116,6 +147,57 @@ function initSettings() {
     const label = LABELS[key] || key
     const ph = PLACEHOLDERS[key] || ''
     const hint = s.secret ? '<div class="hint">留空则不修改</div>' : ''
+
+    // 1) 开关类 → 下拉 开启 / 关闭
+    if (AI_SWITCH_KEYS.has(key)) {
+      const on = (s.value === '1' || String(s.value).toLowerCase() === 'true')
+      const input = `<select data-key="${key}" class="ai-select">
+        <option value="0" ${on ? '' : 'selected'}>关闭</option>
+        <option value="1" ${on ? 'selected' : ''}>开启</option>
+      </select>`
+      return `<div class="form-row"><label>${label}</label>${input}</div>`
+    }
+
+    // 2) 数值类 → 滑块 + 实时数值显示
+    if (AI_SLIDERS[key]) {
+      const cfg = AI_SLIDERS[key]
+      const num = Number(s.value) || 0
+      const val = Math.min(cfg.max, Math.max(cfg.min, num))
+      const input = `<div class="ai-slider-row">
+        <input type="range" data-key="${key}" class="ai-slider" min="${cfg.min}" max="${cfg.max}" step="${cfg.step}" value="${val}">
+        <span class="ai-slider-val" data-val-for="${key}">${val}${cfg.unit}</span>
+      </div>`
+      return `<div class="form-row"><label>${label}</label>${input}<div class="hint">拖动滑块调整（${cfg.min} ~ ${cfg.max}）</div></div>`
+    }
+
+    // 3) 大模型接口地址 → 下拉预置 + 自定义
+    if (key === 'AI_LLM_API_URL') {
+      const matched = LLM_URL_PRESETS.find(p => p.value === s.value)
+      const sel = matched ? matched.value : (s.value ? CUSTOM : '')
+      const opts = LLM_URL_PRESETS.map(p => `<option value="${escapeAttr(p.value)}" ${sel === p.value ? 'selected' : ''}>${escapeHtml(p.label)}</option>`).join('')
+      const input = `<select data-key="${key}" class="ai-select" data-preset-select="url">
+        <option value="" ${sel === '' ? 'selected' : ''}>— 请选择 —</option>
+        ${opts}
+        <option value="${CUSTOM}" ${sel === CUSTOM ? 'selected' : ''}>自定义</option>
+      </select>
+      <input type="text" class="ai-custom-input" data-custom-for="${key}" value="${sel === CUSTOM ? escapeAttr(s.value) : ''}" placeholder="${ph}" style="${sel === CUSTOM ? '' : 'display:none'}">`
+      return `<div class="form-row"><label>${label}</label>${input}</div>`
+    }
+
+    // 4) 大模型名称 → 下拉预置 + 自定义（按已选接口地址过滤）
+    if (key === 'AI_LLM_MODEL') {
+      const matched = LLM_MODEL_PRESETS.find(p => p.value === s.value)
+      const sel = matched ? matched.value : (s.value ? CUSTOM : '')
+      const opts = LLM_MODEL_PRESETS.map(p => `<option value="${escapeAttr(p.value)}" data-url="${escapeAttr(p.url)}" ${sel === p.value ? 'selected' : ''}>${escapeHtml(p.label)}</option>`).join('')
+      const input = `<select data-key="${key}" class="ai-select" data-preset-select="model">
+        <option value="" ${sel === '' ? 'selected' : ''}>— 请选择 —</option>
+        ${opts}
+        <option value="${CUSTOM}" ${sel === CUSTOM ? 'selected' : ''}>自定义</option>
+      </select>
+      <input type="text" class="ai-custom-input" data-custom-for="${key}" value="${sel === CUSTOM ? escapeAttr(s.value) : ''}" placeholder="${ph}" style="${sel === CUSTOM ? '' : 'display:none'}">`
+      return `<div class="form-row"><label>${label}</label>${input}</div>`
+    }
+
     const isLong = /_BODY_TEMPLATE$|_HEADERS$/.test(key)
     const input = isLong
       ? `<textarea data-key="${key}" rows="3" placeholder="${ph}">${escapeAttr(s.value)}</textarea>`
@@ -131,21 +213,78 @@ function initSettings() {
     document.getElementById('site-fields').innerHTML = GROUPS.site.map(fieldHtml).join('')
     document.getElementById('icp-fields').innerHTML = GROUPS.icp.map(fieldHtml).join('')
     document.getElementById('ai-fields').innerHTML = GROUPS.ai.map(fieldHtml).join('')
+    bindAiControls()
     renderOcrPanel()
     renderImg()
+  }
+
+  // AI 设置控件交互：滑块实时值、预置下拉切换、接口地址联动模型列表
+  function bindAiControls() {
+    const wrap = document.getElementById('ai-fields')
+    if (!wrap) return
+
+    // 滑块实时显示数值
+    wrap.querySelectorAll('input.ai-slider').forEach(el => {
+      const key = el.getAttribute('data-key')
+      const cfg = AI_SLIDERS[key]
+      const out = wrap.querySelector(`[data-val-for="${key}"]`)
+      const update = () => { if (out) out.textContent = el.value + (cfg ? cfg.unit : '') }
+      el.addEventListener('input', update)
+      update()
+    })
+
+    // 预置下拉：选"自定义"才显示输入框；接口地址变化时联动过滤模型下拉
+    wrap.querySelectorAll('select[data-preset-select]').forEach(sel => {
+      const kind = sel.getAttribute('data-preset-select')
+      const customEl = wrap.querySelector(`input[data-custom-for="${sel.getAttribute('data-key')}"]`)
+      const sync = () => {
+        if (!customEl) return
+        customEl.style.display = (sel.value === CUSTOM) ? '' : 'none'
+      }
+      sel.addEventListener('change', () => {
+        sync()
+        if (kind === 'url') syncModelOptions()
+      })
+      sync()
+    })
+    syncModelOptions()
+  }
+
+  // 根据已选接口地址，联动过滤模型下拉（只显示匹配的预置模型；自定义/未选则显示全部）
+  function syncModelOptions() {
+    const wrap = document.getElementById('ai-fields')
+    if (!wrap) return
+    const urlSel = wrap.querySelector('select[data-key="AI_LLM_API_URL"]')
+    const modelSel = wrap.querySelector('select[data-key="AI_LLM_MODEL"]')
+    if (!urlSel || !modelSel) return
+    const url = urlSel.value === CUSTOM
+      ? (wrap.querySelector('input[data-custom-for="AI_LLM_API_URL"]') || {}).value || ''
+      : urlSel.value
+    const current = modelSel.value
+    modelSel.querySelectorAll('option[data-url]').forEach(opt => {
+      const match = url && opt.getAttribute('data-url') && url.indexOf(opt.getAttribute('data-url')) >= 0
+      opt.style.display = (!url || match) ? '' : 'none'
+      // 被隐藏且当前选中的选项，切换为第一项可见预置
+      if (!match && current === opt.value && url) {
+        const first = Array.from(modelSel.querySelectorAll('option[data-url]')).find(o => o.style.display !== 'none')
+        if (first) modelSel.value = first.value
+      }
+    })
   }
 
   function renderImg() {
     const grid = document.getElementById('img-grid')
     grid.innerHTML = GROUPS.img.map(key => {
       const cur = uploaded[key] !== undefined ? uploaded[key] : (store[key] ? store[key].value : '')
-      const body = cur
-        ? `<div class="photo-done"><img src="${cur}" alt=""><button class="photo-remove" data-rm="${key}">×</button></div>`
+      // 安全：URL 来自后台配置，转义后再写入 HTML，防止存储型 XSS
+      const safeCur = /^https?:\/\//i.test(String(cur)) || String(cur).startsWith('/') ? String(cur) : ''
+      const body = safeCur
+        ? `<div class="photo-done"><img src="${escapeAttr(safeCur)}" alt=""><button class="photo-remove" data-rm="${key}">×</button></div>`
         : `<div class="photo-placeholder">点击 / 拖拽 / 粘贴上传</div>`
       return `<div class="set-card">
         <div class="card-title">${LABELS[key] || key}</div>
         <div class="photo-box" data-img="${key}">${body}</div>
-        <div class="img-key">${cur || '未设置'}</div>
+        <div class="img-key">${escapeHtml(safeCur || cur || '未设置')}</div>
       </div>`
     }).join('')
     grid.querySelectorAll('.photo-box').forEach(box => {
@@ -195,8 +334,13 @@ function initSettings() {
   function collect(keys) {
     const obj = {}
     for (const key of keys) {
-      const el = document.querySelector(`input[data-key="${key}"], textarea[data-key="${key}"]`)
-      let v = el ? el.value.trim() : ''
+      const el = document.querySelector(`input[data-key="${key}"], textarea[data-key="${key}"], select[data-key="${key}"]`)
+      let v = el ? String(el.value).trim() : ''
+      // 预置下拉选"自定义"时取自定义输入框的值
+      if (v === CUSTOM) {
+        const customEl = document.querySelector(`input[data-custom-for="${key}"]`)
+        v = customEl ? customEl.value.trim() : ''
+      }
       // secret 字段：值未变动（仍是后端返回的脱敏值）或留空 → 不提交，保留原值
       const s = store[key]
       if (s && s.secret && (v === s.value || v === '')) v = ''

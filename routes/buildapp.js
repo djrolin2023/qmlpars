@@ -365,8 +365,8 @@ export default config;
     s = s.replace(/namespace\s+["'][^"']+["']/, `namespace "${appId}"`)
     s = s.replace(/applicationId\s+["'][^"']+["']/, `applicationId "${appId}"`)
     // 把传入的版本号写入 gradle，避免系统安装页/APP 内始终显示 1.0
-    const versionName = version || readVersion() || '1.0.0'
-    const [major = 1, minor = 0, patch = 0] = String(versionName).split('.').map(n => parseInt(n, 10) || 0)
+    const versionName = String(version || readVersion() || '1.0.0').replace(/[^0-9A-Za-z.\-]/g, '').slice(0, 32)
+    const [major = 1, minor = 0, patch = 0] = versionName.split('.').map(n => parseInt(n, 10) || 0)
     const versionCode = Math.min(2147483647, major * 10000 + minor * 100 + patch)
     s = s.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
     s = s.replace(/versionName\s+["'][^"']*["']/, `versionName "${versionName}"`)
@@ -466,6 +466,11 @@ export default config;
 
     const appName = (req.body.appName || '乾明车牌识别').trim()
     const appId = (req.body.appId || 'cn.qmlpars.com').trim()
+    // 包名会被写入 build.gradle（Groovy 源码）并用于输出文件名，必须严格白名单，
+    // 否则可注入 Groovy 代码导致 RCE，或经 ../ 逃逸 APP_OUT_DIR 写任意文件。
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i.test(appId) || appId.length > 128) {
+      return res.status(400).json({ success: false, message: '应用包名格式不正确（只允许字母、数字、点，且至少包含两级）' })
+    }
     const serverUrl = normalizeBuildServerUrl(req.body.serverUrl, req)
     if (!serverUrl) return res.status(400).json({ success: false, message: '请填写服务器地址' })
 
@@ -911,7 +916,12 @@ export default config;
   // 下载当前签名证书（仅管理员）。首次访问若证书不存在会先自动生成
   router.get('/api/admin/buildapp/keystore', ...roleGate('admin'), async (req, res) => {
     try {
-      const pass = ctx.config.dbGet('BUILD_KEYSTORE_PASS') || 'Qm@2026!Sign#K3y'
+      // 安全：不再使用源码硬编码兜底密码。未配置时随机生成，并提示管理员妥善保存
+      let pass = ctx.config.dbGet('BUILD_KEYSTORE_PASS')
+      if (!pass) {
+        pass = require('crypto').randomBytes(18).toString('base64url')
+        ctx.config.dbSet('BUILD_KEYSTORE_PASS', pass)
+      }
       const alias = ctx.config.dbGet('BUILD_KEYSTORE_ALIAS') || 'qianming'
       await ensureKeystore(pass, null, alias, true)
       ctx.config.dbSet('BUILD_KEYSTORE_PASS', pass)

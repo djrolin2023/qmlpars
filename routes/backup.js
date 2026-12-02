@@ -214,7 +214,7 @@ module.exports = function (ctx) {
     return buf.subarray(8)
   }
 
-  router.post('/api/admin/backup/create', ...roleGate('admin', 'manager'), (req, res) => {
+  router.post('/api/admin/backup/create', ...roleGate('admin'), (req, res) => {
     try {
       const body = req.body || {}
       const password = body.password || ''
@@ -262,7 +262,7 @@ module.exports = function (ctx) {
   function saveAutoConfig(cfg) {
     setSetting(AUTO_KEY, JSON.stringify(cfg))
   }
-  router.get('/api/admin/backup/auto', ...roleGate('admin', 'manager'), (req, res) => {
+  router.get('/api/admin/backup/auto', ...roleGate('admin'), (req, res) => {
     try {
       const cfg = loadAutoConfig()
       const nr = cfg.enabled ? nextRunAt(cfg, cfg.lastRun ? cfg.lastRun : Date.now()) : null
@@ -271,7 +271,7 @@ module.exports = function (ctx) {
       res.status(500).json({ success: false, message: e.message })
     }
   })
-  router.post('/api/admin/backup/auto', ...roleGate('admin', 'manager'), (req, res) => {
+  router.post('/api/admin/backup/auto', ...roleGate('admin'), (req, res) => {
     try {
       const body = req.body || {}
       const period = (body.period === 'weekly' || body.period === 'monthly' || body.period === 'daily') ? body.period : 'daily'
@@ -316,7 +316,7 @@ module.exports = function (ctx) {
   // 启动后立即检查一次（处理上次停机期间应执行但未执行的情况）
   try { runAutoBackupIfDue() } catch (e) {}
 
-  router.get('/api/admin/backup/list', ...roleGate('admin', 'manager'), (req, res) => {
+  router.get('/api/admin/backup/list', ...roleGate('admin'), (req, res) => {
     try {
       const list = fs.readdirSync(BACKUP_DIR)
         .filter(f => f.endsWith('.bin') || f.endsWith('.zip'))
@@ -332,14 +332,14 @@ module.exports = function (ctx) {
     }
   })
 
-  router.get('/api/admin/backup/download', ...roleGate('admin', 'manager'), (req, res) => {
+  router.get('/api/admin/backup/download', ...roleGate('admin'), (req, res) => {
     const file = path.basename(req.query.file || '')
     const p = path.join(BACKUP_DIR, file)
     if (!/(\.bin|\.zip)$/.test(file) || !fs.existsSync(p)) return res.status(404).json({ success: false, message: '备份文件不存在' })
     res.download(p, file)
   })
 
-  router.post('/api/admin/backup/delete', ...roleGate('admin', 'manager'), (req, res) => {
+  router.post('/api/admin/backup/delete', ...roleGate('admin'), (req, res) => {
     const file = path.basename((req.body && req.body.file) || '')
     const p = path.join(BACKUP_DIR, file)
     if (!/(\.bin|\.zip)$/.test(file) || !fs.existsSync(p)) return res.status(404).json({ success: false, message: '备份文件不存在' })
@@ -348,15 +348,15 @@ module.exports = function (ctx) {
     res.json({ success: true, message: '已删除' })
   })
 
-  router.post('/api/admin/backup/upload', ...roleGate('admin', 'manager'), require('multer')({ dest: BACKUP_UPLOAD_DIR }).single('file'), (req, res) => {
+  router.post('/api/admin/backup/upload', ...roleGate('admin'), require('multer')({ dest: BACKUP_UPLOAD_DIR, limits: { fileSize: 500 * 1024 * 1024 } }).single('file'), (req, res) => {
     if (!req.file) return res.status(400).json({ success: false, message: '请选择备份文件' })
-    const ok = /(\.bin|\.zip)$/.test(req.file.originalname || '')
+    const ok = /(\.bin|\.zip)$/i.test(req.file.originalname || '')
     if (!ok) { try { fs.unlinkSync(req.file.path) } catch (e) {} return res.status(400).json({ success: false, message: '仅支持 .bin 或 .zip 备份文件' }) }
     ctx.addSysLog('上传备份', req.file.originalname || req.file.filename, null, req.admin.username, req.ip)
     res.json({ success: true, file: req.file.filename })
   })
 
-  router.post('/api/admin/backup/restore', ...roleGate('admin', 'manager'), (req, res) => {
+  router.post('/api/admin/backup/restore', ...roleGate('admin'), (req, res) => {
     const uploaded = path.basename((req.body && req.body.file) || '')
     const password = (req.body && req.body.password) || ''
     let work = ''
@@ -375,7 +375,17 @@ module.exports = function (ctx) {
       fs.mkdirSync(work, { recursive: true })
       const tgzPath = path.join(work, 'payload.tar.gz')
       fs.writeFileSync(tgzPath, tgz)
-      execFileSync('tar', ['-xzf', tgzPath, '-C', work], { stdio: 'pipe' })
+      // 安全：解压前校验 tar 成员路径，阻止 Zip Slip（../、绝对路径、链接）
+    const listOut = execFileSync('tar', ['-tzf', tgzPath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const members = String(listOut || '').split(/\r?\n/).filter(Boolean)
+    for (const m of members) {
+      const name = String(m).replace(/^\.\//, '')
+      if (!name || name.startsWith('/') || /^[A-Za-z]:[\\/]/.test(name) ||
+          name.split('/').some(seg => seg === '..' || seg === '.')) {
+        throw new Error('备份包包含不安全的路径，已拒绝解压')
+      }
+    }
+    execFileSync('tar', ['-xzf', tgzPath, '-C', work, '--no-absolute-names', '--no-same-owner'], { stdio: 'pipe' })
       const newDb = path.join(work, 'vehicles.db')
       if (!fs.existsSync(newDb)) throw new Error('备份内容不完整：缺少 vehicles.db')
       try {

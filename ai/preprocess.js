@@ -14,10 +14,12 @@ function parseCrop(str) {
 
 async function preprocessForOcr(filePath, config, maxEdge = 1600, quality = 82) {
   try {
-    const meta = await sharp(filePath).metadata()
+    // 先按 EXIF 方向矫正再取尺寸，否则带方向的图片裁剪区域会错位（下方裁成侧边）
+    const oriented = sharp(filePath).rotate()
+    const meta = await oriented.metadata()
     const w = meta.width || 0
     const h = meta.height || 0
-    let pipeline = sharp(filePath)
+    let pipeline = oriented.clone()
 
     const crop = parseCrop(config && config.AI_PREPROCESS_CROP)
     if (crop && w > 0 && h > 0) {
@@ -28,8 +30,6 @@ async function preprocessForOcr(filePath, config, maxEdge = 1600, quality = 82) 
       pipeline = pipeline.extract({ left, top, width, height })
     }
 
-    // 按 EXIF 方向矫正（监控抓拍常见横竖颠倒）
-    pipeline = pipeline.rotate()
     if (!config || config.AI_PREPROCESS_AUTOCONTRAST !== false) pipeline = pipeline.normalise()
     if (!config || config.AI_PREPROCESS_SHARPEN !== false) pipeline = pipeline.sharpen()
 

@@ -29,6 +29,29 @@ async function userFetch(url, opts){
   return r;
 }
 
+/* 安全：鉴权图片不用 token 拼 URL，改为 fetch + 请求头 → Blob URL */
+async function authImageBlobUrl(url){
+  if(!url) return null;
+  try{
+    const headers={};
+    const at=(typeof getToken==='function')?getToken():'';
+    const ut=getUserToken();
+    if(at) headers['x-admin-token']=at;
+    if(ut) headers['x-user-token']=ut;
+    const res=await fetch(url,{headers,cache:'no-store'});
+    if(!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  }catch(_){ return null; }
+}
+function loadAuthImage(img, url, onFail){
+  if(!img) return;
+  if(!url){ if(onFail) onFail(); return; }
+  authImageBlobUrl(url).then(blobUrl=>{
+    if(blobUrl){ img.src=blobUrl; img.dataset.blobUrl=blobUrl; }
+    else if(onFail) onFail();
+  });
+}
+
 /* 站点名称（来自后台设置 COMPANY_NAME，避免硬编码）。带缓存与回退 */
 let _siteNameCache=null;
 async function getSiteName(){
@@ -423,13 +446,8 @@ function showNotFound(html){
   if(el) el.innerHTML='<div class="id-card"><div class="id-badge no">未找到</div><div class="id-info" style="text-align:center;color:var(--sub)">'+html+'</div></div>';
 }
 function row(k,v){ return '<div class="row"><span class="k">'+esc(k)+'</span><span class="v">'+esc(v)+'</span></div>'; }
-function imgUrlWithToken(url){
-  if(!url) return url;
-  if(/[?&]token=/.test(url)) return url;
-  const t=getUserToken();
-  if(!t) return url;
-  return url + (url.indexOf('?')>=0 ? '&' : '?') + 'token=' + encodeURIComponent(t);
-}
+// 安全：不再往 URL 拼 token，返回裸 URL；图片加载改用 loadAuthImage()
+function imgUrlWithToken(url){ return url || ''; }
 
 /* ============ 归属地（车牌 → 省·市） ============
  * Bug#10 修复：原代码 fetch('/admin/js/plate-areas.json') 在 H5 部署于子路径
@@ -500,8 +518,12 @@ function plateType(plate){
   return 'blue';
 }
 function plateHtml(plate){
+  // 安全：车牌来自 OCR 或用户输入，必须转义后再拼入 innerHTML
   const p = String(plate || '').trim().toUpperCase().replace(/·/g,'');
-  const prov = p.charAt(0), letter = p.charAt(1), rest = p.slice(2);
+  const escHtml = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const prov = escHtml(p.charAt(0)), letter = escHtml(p.charAt(1)), rest = escHtml(p.slice(2));
   const sep = plateType(plate) === 'green'
     ? '<span class="ev-mark"><img src="/static/images/ev-plate-mark.png" alt="新能源"></span>'
     : '<span class="prov"></span>';
@@ -573,9 +595,10 @@ function renderDetail(v, modalId){
   const thumb = modal.querySelector('#dThumb');
   const photoUrl = (v.photoUrl) ? imgUrlWithToken(v.photoUrl) : '';
   if(v.photo && photoUrl && thumbImg){
-    thumbImg.src = photoUrl; thumbImg.style.display = '';
+    thumbImg.style.display = '';
+    loadAuthImage(thumbImg, photoUrl);
     if(thumbEmpty) thumbEmpty.style.display = 'none';
-    if(thumb){ thumb.onclick = () => zoomPhoto(photoUrl); thumb.style.cursor = 'pointer'; }
+    if(thumb){ thumb.onclick = async () => { const b=await authImageBlobUrl(photoUrl); if(b) zoomPhoto(b); }; thumb.style.cursor = 'pointer'; }
   } else if(thumbImg){
     thumbImg.removeAttribute('src'); thumbImg.style.display = 'none';
     if(thumbEmpty) thumbEmpty.style.display = '';
@@ -622,7 +645,7 @@ function showResult(plate, data){
     const photoUrl = v.photoUrl ? imgUrlWithToken(v.photoUrl) : '';
     const hasPhoto = !!(v.photo && String(v.photo).trim());
     const thumbInner = (hasPhoto && photoUrl)
-      ? '<img src="'+esc(photoUrl)+'" alt="车辆缩略图" onclick="zoomPhoto(\''+esc(photoUrl)+'\')" onerror="this.style.display=\'none\'">'
+      ? '<img data-auth-photo="'+esc(photoUrl)+'" src="" alt="车辆缩略图" onerror="this.style.display=\'none\'">'
       : '<div class="d-thumb-empty" title="暂无车辆图片">' +
           '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11h.5a1.5 1.5 0 0 1 1.5 1.5V17a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4.5A1.5 1.5 0 0 1 4.5 11H5zm2.1 0h9.8l-1.1-3.2a.5.5 0 0 0-.47-.35H8.67a.5.5 0 0 0-.47.35L7.1 11zM7.5 14a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm9 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z"/></svg>' +
         '</div>';
@@ -649,6 +672,13 @@ function showResult(plate, data){
           '<div class="d-row"><div class="d-label">备注</div><div class="d-value">'+(v.remark?esc(v.remark):'-')+'</div></div>' +
         '</div>' +
       '</div>';
+    // 安全：异步加载鉴权照片（URL 不含 token）
+    const authImg = el.querySelector('img[data-auth-photo]');
+    if(authImg){
+      loadAuthImage(authImg, authImg.getAttribute('data-auth-photo'));
+      const thumbWrap = authImg.parentElement;
+      if(thumbWrap){ thumbWrap.style.cursor='pointer'; thumbWrap.onclick=async()=>{ const b=await authImageBlobUrl(authImg.getAttribute('data-auth-photo')); if(b) zoomPhoto(b); }; }
+    }
     playSound('success');
   } else {
     el.innerHTML =

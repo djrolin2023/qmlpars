@@ -172,6 +172,16 @@
     .dm-hint { color:var(--muted); font-size:12px; line-height:1.7; margin-top:10px; }
     .dm-inline { display:flex; align-items:center; gap:8px; font-size:13px; }
     .dm-file { display:block; padding:8px 0; font-size:13px; }
+    /* ===== AI 设置控件：下拉 / 滑块 ===== */
+    .ai-select { width:100%; background:rgba(11,17,24,.7); border:1px solid rgba(120,200,255,.22); border-radius:9px; padding:9px 11px; color:#e2e8f0; font-size:13.5px; outline:none; }
+    .ai-select:focus { border-color:rgba(24,144,255,.55); }
+    .ai-select option { background:#1D2733; color:#e2e8f0; }
+    .ai-slider-row { display:flex; align-items:center; gap:14px; }
+    .ai-slider { flex:1; -webkit-appearance:none; appearance:none; height:5px; border-radius:5px; background:rgba(120,200,255,.2); outline:none; cursor:pointer; }
+    .ai-slider::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:18px; height:18px; border-radius:50%; background:#1890FF; border:2px solid #7cc4ff; cursor:pointer; box-shadow:0 0 0 3px rgba(24,144,255,.18); }
+    .ai-slider::-moz-range-thumb { width:16px; height:16px; border-radius:50%; background:#1890FF; border:2px solid #7cc4ff; cursor:pointer; }
+    .ai-slider-val { flex:none; min-width:52px; text-align:right; color:#4cb3ff; font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
+    .ai-custom-input { margin-top:8px; }
   </style>
 </head>
 <body class="embed">

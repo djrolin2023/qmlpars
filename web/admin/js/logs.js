@@ -63,10 +63,9 @@ async function loadLogs() {
         else if ((r.result || '').includes('失败')) res = '<span class="pill no">失败</span>';
         else res = '<span class="pill web">外部</span>';
         const checked = selectedIds.has(r.id) ? 'checked' : '';
-        // 抓拍图带 token，便于 <img>/<a> 直接访问
-        const imgUrl = r.image ? r.image + (r.image.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(getToken() || '') : '';
+        // 安全：图片 URL 不带 token，加载时用 fetch + 鉴权头转 Blob URL
         const img = r.image
-          ? `<a href="${imgUrl}" target="_blank"><img class="thumb" src="${imgUrl}" alt="抓拍" onerror="this.parentNode.textContent='—'"></a>`
+          ? `<a class="snap-link" data-src="${escapeHtml(r.image)}" href="javascript:void(0)"><img class="thumb" src="" alt="抓拍" data-snap="${escapeHtml(r.image)}" onerror="this.parentNode.textContent='—'"></a>`
           : '<span class="muted">—</span>';
         return '<tr>' +
           `<td><input type="checkbox" class="row-check" value="${r.id}" ${checked}></td>` +
@@ -81,6 +80,17 @@ async function loadLogs() {
           '</tr>';
       }).join('');
     }
+    // 安全：异步加载抓拍图（fetch + 鉴权头 → Blob URL），点击可放大
+    tbody.querySelectorAll('img[data-snap]').forEach(img => {
+      loadAuthImage(img, img.getAttribute('data-snap'));
+    });
+    tbody.querySelectorAll('a.snap-link').forEach(a => {
+      a.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const url = await authImageBlobUrl(a.getAttribute('data-src'));
+        if (url) window.open(url, '_blank');
+      });
+    });
     // 行复选框事件
     tbody.querySelectorAll('input.row-check').forEach(cb => {
       cb.addEventListener('change', () => {

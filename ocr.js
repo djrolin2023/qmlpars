@@ -7,7 +7,7 @@ let cachedToken = null
 let tokenExpireAt = 0
 
 // 获取百度 access_token（缓存，提前 5 分钟刷新）
-async function getBaiduToken() {
+async function getBaiduToken(signal) {
   const now = Date.now()
   if (cachedToken && now < tokenExpireAt) return cachedToken
   const url = 'https://aip.baidubce.com/oauth/2.0/token'
@@ -17,7 +17,8 @@ async function getBaiduToken() {
       client_id: config.BAIDU_API_KEY,
       client_secret: config.BAIDU_SECRET_KEY
     },
-    timeout: 8000
+    timeout: 8000,
+    signal
   })
   if (!res.data || !res.data.access_token) {
     throw new Error('百度获取 access_token 失败')
@@ -28,9 +29,9 @@ async function getBaiduToken() {
 }
 
 // 百度车牌识别：支持 base64 或图片 URL
-async function recognizeByBaidu(imageBase64, imageUrl) {
+async function recognizeByBaidu(imageBase64, imageUrl, signal) {
   if (!config.BAIDU_ENABLED) throw new Error('百度 OCR 未配置')
-  const token = await getBaiduToken()
+  const token = await getBaiduToken(signal)
   const url = `https://aip.baidubce.com/rest/2.0/ocr/v1/license_plate?access_token=${token}`
 
   const params = new URLSearchParams()
@@ -45,7 +46,8 @@ async function recognizeByBaidu(imageBase64, imageUrl) {
 
   const res = await axios.post(url, params.toString(), {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    timeout: 10000
+    timeout: 10000,
+    signal
   })
 
   if (res.data && res.data.error_code) {
@@ -99,7 +101,7 @@ function tencentSignature(secretId, secretKey, service, action, region, payload)
   return { authorization, timestamp, host }
 }
 
-async function recognizeByTencent(imageBase64, imageUrl) {
+async function recognizeByTencent(imageBase64, imageUrl, signal) {
   if (!config.TENCENT_ENABLED) throw new Error('腾讯 OCR 未配置')
   const payload = JSON.stringify(imageBase64 ? { ImageBase64: imageBase64 } : { ImageUrl: imageUrl })
   const { authorization, timestamp, host } = tencentSignature(
@@ -116,7 +118,8 @@ async function recognizeByTencent(imageBase64, imageUrl) {
       'X-TC-Timestamp': timestamp,
       'Authorization': authorization
     },
-    timeout: 15000
+    timeout: 15000,
+    signal
   })
   const resp = res.data && res.data.Response
   if (!resp || resp.Error) {
@@ -147,7 +150,7 @@ function applyTemplate(template, vars) {
 }
 
 // 阿里云车牌识别（官方 RPC 接口 RecognizeLicensePlate，AccessKey 签名）
-async function recognizeByAliyun(imageBase64, imageUrl) {
+async function recognizeByAliyun(imageBase64, imageUrl, signal) {
   if (!config.ALIYUN_ENABLED) throw new Error('阿里云 OCR 未配置')
   const accessKeyId = config.ALIYUN_ACCESS_KEY_ID
   const accessKeySecret = config.ALIYUN_ACCESS_KEY_SECRET
@@ -173,7 +176,7 @@ async function recognizeByAliyun(imageBase64, imageUrl) {
   const signed = aliyunSign(params, accessKeySecret)
   params.Signature = signed
 
-  const res = await axios.get(endpoint, { params, timeout: 15000 })
+  const res = await axios.get(endpoint, { params, timeout: 15000, signal })
   const plates = res.data && res.data.Data && res.data.Data.Plates
   if (!plates || !plates.length || !plates[0].PlateNumber) {
     throw new Error('阿里云未识别到车牌')
@@ -206,7 +209,7 @@ function percentEncode(str) {
 }
 
 // 华为云车牌识别（官方接口 /v2/{project_id}/ocr/license-plate，AK/SK 签名）
-async function recognizeByHuawei(imageBase64, imageUrl) {
+async function recognizeByHuawei(imageBase64, imageUrl, signal) {
   if (!config.HUAWEI_ENABLED) throw new Error('华为云 OCR 未配置')
   const ak = config.HUAWEI_AK
   const sk = config.HUAWEI_SK
@@ -228,7 +231,8 @@ async function recognizeByHuawei(imageBase64, imageUrl) {
       'X-Project-Id': projectId,
       'Authorization': authorization
     },
-    timeout: 15000
+    timeout: 15000,
+    signal
   })
   const result = res.data && res.data.result
   const item = result && result[0]
@@ -270,7 +274,7 @@ function huaweiSign(ak, sk, projectId, region, bodyStr) {
 }
 
 // 完全自定义 OCR：URL、方法、Headers、Body、字段映射全部可配
-async function recognizeByCustom(imageBase64, imageUrl) {
+async function recognizeByCustom(imageBase64, imageUrl, signal) {
   if (!config.CUSTOM_OCR_ENABLED) throw new Error('自定义 OCR 未配置')
   const url = config.CUSTOM_OCR_URL
   if (!url) throw new Error('缺少 CUSTOM_OCR_URL')
@@ -283,9 +287,9 @@ async function recognizeByCustom(imageBase64, imageUrl) {
   const body = applyTemplate(bodyTemplate, { base64: imageBase64 || '', url: imageUrl || '' })
   let res
   if (method === 'GET') {
-    res = await axios.get(url, { headers, timeout: 15000, params: JSON.parse(body) })
+    res = await axios.get(url, { headers, timeout: 15000, params: JSON.parse(body), signal })
   } else {
-    res = await axios.post(url, body, { headers, timeout: 15000 })
+    res = await axios.post(url, body, { headers, timeout: 15000, signal })
   }
   const plateField = config.CUSTOM_OCR_PLATE_FIELD || 'plateNo'
   const confField = config.CUSTOM_OCR_CONFIDENCE_FIELD || 'confidence'
