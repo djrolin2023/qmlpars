@@ -31,10 +31,8 @@ function renderBackupRows(list) {
   return list.map(b => {
     const isMigrate = b.kind === 'migrate';
     const tag = isMigrate ? '<span class="tag migrate">迁移包</span>' : '<span class="tag data">数据</span>';
-    // 迁移包仅提供下载/删除（用 install.sh 部署后手动拷回，不支持在线恢复）
-    const ops = isMigrate
-      ? `<span class="op-link" data-act="dl" data-file="${esc(b.file)}">下载</span><span class="op-link danger" data-act="del" data-file="${esc(b.file)}">删除</span>`
-      : `<span class="op-link" data-act="dl" data-file="${esc(b.file)}">下载</span><span class="op-link danger" data-act="rs" data-file="${esc(b.file)}">恢复</span><span class="op-link danger" data-act="del" data-file="${esc(b.file)}">删除</span>`;
+    // 迁移包(.zip)与数据备份(.bin)均支持在线恢复
+    const ops = `<span class="op-link" data-act="dl" data-file="${esc(b.file)}">下载</span><span class="op-link danger" data-act="rs" data-file="${esc(b.file)}">恢复</span><span class="op-link danger" data-act="del" data-file="${esc(b.file)}">删除</span>`;
     return `<tr>
       <td class="mono">${esc(b.file)}</td>
       <td>${tag}</td>

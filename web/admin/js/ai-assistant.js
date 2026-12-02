@@ -34,7 +34,12 @@ function initAiAssistant() {
       pending.textContent = (r.data && r.data.answer) || '（未返回回答）'
       if (r.data && r.data.local) pending.classList.add('local')
     } catch (e) {
-      pending.textContent = '查询失败：' + e.message
+      let msg = e.message || '请求失败'
+      // 服务商返回模型/权限错误时，给出可操作的排查建议
+      if (/model|permission|unauthorized|invalid.*key|余额|quota/i.test(msg)) {
+        msg += '\n\n排查建议：到「系统设置 → AI 设置」检查接口地址、模型名和 API Key；确认账号已开通对应模型且有可用额度。也可点「如何申请？」查看教程。'
+      }
+      pending.textContent = '查询失败：' + msg
       pending.classList.add('error')
     } finally {
       pending.classList.remove('pending')

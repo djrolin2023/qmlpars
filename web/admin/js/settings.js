@@ -635,7 +635,7 @@ function initSettings() {
         '在「API Key 管理」中点击「创建」，复制生成的 Key（形如 <code>sk-xxxxxxxx</code>）。',
         '回到本页：接口地址选「Moonshot Kimi」，模型选 moonshot-v1-8k，粘贴 Key 保存。'
       ],
-      free: '新用户有免费额度，之后按 token 计费；moonshot-v1-8k 是最经济档位，另有 32k / 128k 版本。',
+      free: '新用户有免费额度，之后按 token 计费；moonshot-v1-8k 是最经济档位，另有 32k / 128k 版本。若报「Not found the model or Permission denied」，说明账号尚未开通该模型或额度不足，需到控制台开通/充值。',
       vision: 'Moonshot 预置的 <code>moonshot-v1-8k</code> 是文本模型，<b>不支持车辆属性识别</b>。'
     },
     {

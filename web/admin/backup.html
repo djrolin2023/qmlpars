@@ -52,7 +52,7 @@
             <svg class="ic" viewBox="0 0 24 24"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg>
             恢复备份
           </h3>
-          <p class="hint">选择 .bin 数据备份文件并输入其密码（若有）。恢复会<strong style="color:#f87171">覆盖当前全部数据</strong>，系统会先把现有数据暂存到 backup/trash-* 目录，出问题可手动找回。</p>
+          <p class="hint">选择 <strong>.bin</strong> 数据备份或 <strong>.zip</strong> 迁移包（含图片）并输入其密码（若有）。恢复会<strong style="color:#f87171">覆盖当前全部数据</strong>，系统会先把现有数据暂存到 backup/trash-* 目录，出问题可手动找回。</p>
           <button class="btn danger right" id="btn-restore" style="margin-top:12px">恢复数据</button>
         </div>
       </div>
@@ -63,7 +63,7 @@
             <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>
             打包迁移
           </h3>
-          <p class="hint">用于整机迁移到新服务器。打包内容 = <strong>数据备份(.bin) + 全部上传图片</strong>（车辆照片 + 识别抓拍快照）。<br>生成 .zip（可加密），新机用 install.sh 部署系统后，将 zip 内的图片与数据拷回即可。</p>
+          <p class="hint">用于整机迁移到新服务器。打包内容 = <strong>数据备份(.bin) + 全部上传图片</strong>（车辆照片 + 识别抓拍快照）。<br>生成 .zip（可加密）。新机部署后，在上方「恢复备份」中直接上传该 zip 即可一键恢复数据和图片，无需手动拷文件。</p>
           <button class="btn primary right" id="btn-migrate" style="margin-top:12px">生成迁移包</button>
         </div>
       </div>
@@ -138,10 +138,10 @@
     <div class="modal">
       <div class="modal-head"><span>恢复备份</span><span class="x" data-close="rs-modal">×</span></div>
       <div class="modal-body">
-        <div class="warn" style="margin-bottom:12px">恢复将<strong style="color:#f87171">覆盖当前全部数据</strong>（现有数据会自动暂存到 backup/trash-*，可手动找回），恢复后系统自动重启。请输入备份文件及其密码。</div>
+        <div class="warn" style="margin-bottom:12px">恢复将<strong style="color:#f87171">覆盖当前全部数据</strong>（现有数据会自动暂存到 backup/trash-*，可手动找回），恢复后系统自动重启。支持 .bin 数据备份与 .zip 迁移包（含图片）。</div>
         <div class="form-row" id="rs-file-row">
-          <label>备份文件</label>
-          <input type="file" id="bk-file" accept=".bin">
+          <label>备份文件（.bin 或 .zip）</label>
+          <input type="file" id="bk-file" accept=".bin,.zip">
         </div>
         <div id="rs-file-name" class="hint" style="display:none;margin:-6px 0 10px"></div>
         <div class="form-row">

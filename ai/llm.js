@@ -31,13 +31,28 @@ async function callLlm(messages, config, options = {}) {
     stream: false
   }
   if (options.jsonMode) payload.response_format = { type: 'json_object' }
-  const res = await axios.post(config.AI_LLM_API_URL, payload, {
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + config.AI_LLM_API_KEY
-    },
-    timeout: config.AI_LLM_TIMEOUT || 20000
-  })
+  let res
+  try {
+    res = await axios.post(config.AI_LLM_API_URL, payload, {
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + config.AI_LLM_API_KEY
+      },
+      timeout: config.AI_LLM_TIMEOUT || 20000
+    })
+  } catch (e) {
+    // 提取服务商返回的具体错误（如模型不存在、余额不足、无效 Key），
+    // 避免只显示 "Request failed with status code 404" 让人无法排查
+    const data = e.response && e.response.data
+    let detail = ''
+    if (typeof data === 'string') detail = data.slice(0, 300)
+    else if (data) {
+      const err = data.error || data
+      detail = (typeof err === 'string' ? err : (err.message || JSON.stringify(err))) || ''
+    }
+    const hint = e.code === 'ECONNABORTED' ? '请求超时' : (detail ? String(detail).slice(0, 300) : e.message)
+    throw new Error('大模型请求失败（' + hint + '）')
+  }
   const choice = res.data && res.data.choices && res.data.choices[0]
   let text = choice && choice.message && choice.message.content
   if (Array.isArray(text)) text = text.map(p => (typeof p === 'string' ? p : (p.text || ''))).join('')

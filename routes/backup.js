@@ -361,15 +361,52 @@ module.exports = function (ctx) {
     const password = (req.body && req.body.password) || ''
     let work = ''
     let uploadTmp = ''
+    let zipWork = ''
     try {
       let binPath = ''
+      let zipUploads = '' // 迁移包内解压出的 uploads 目录
       const up = path.join(BACKUP_UPLOAD_DIR, uploaded)
       if (uploaded && fs.existsSync(up)) { binPath = up; uploadTmp = up }
       else {
-        if (!/\.bin$/.test(uploaded)) throw new Error('无效的备份文件名')
+        if (!/\.(bin|zip)$/i.test(uploaded)) throw new Error('无效的备份文件名')
         binPath = path.join(BACKUP_DIR, uploaded)
         if (!fs.existsSync(binPath)) throw new Error('备份文件不存在')
       }
+
+      // 迁移包（zip）：先解压，取出 data/backup.bin 与 uploads/
+      if (/\.zip$/i.test(uploaded)) {
+        zipWork = path.join(BACKUP_DIR, '.ziprestore-' + process.pid + '-' + crypto.randomBytes(4).toString('hex'))
+        fs.mkdirSync(zipWork, { recursive: true })
+        // 安全：解压前校验成员路径，阻止 Zip Slip（../、绝对路径）
+        let listOut
+        try {
+          listOut = execFileSync('unzip', ['-Z', '-1', binPath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+        } catch (e) {
+          throw new Error('无法读取迁移包：' + (e.stderr ? String(e.stderr).trim() : e.message))
+        }
+        const members = String(listOut || '').split(/\r?\n/).filter(Boolean)
+        for (const m of members) {
+          const name = String(m).replace(/^\.\//, '')
+          if (!name || name.startsWith('/') || /^[A-Za-z]:[\\/]/.test(name) || name.split('/').some(seg => seg === '..')) {
+            throw new Error('迁移包包含不安全的路径，已拒绝解压')
+          }
+        }
+        // 带密码解压（zip 用 -P；无密码时不加该参数）
+        const unzipArgs = []
+        if (password) unzipArgs.push('-P', password)
+        unzipArgs.push('-q', '-o', binPath, '-d', zipWork)
+        try {
+          execFileSync('unzip', unzipArgs, { stdio: 'pipe' })
+        } catch (e) {
+          throw new Error('迁移包解压失败：可能是密码错误或文件损坏')
+        }
+        const innerBin = path.join(zipWork, 'data', 'backup.bin')
+        if (!fs.existsSync(innerBin)) throw new Error('迁移包内容不完整：缺少 data/backup.bin')
+        binPath = innerBin
+        const zu = path.join(zipWork, 'uploads')
+        if (fs.existsSync(zu)) zipUploads = zu
+      }
+
       const tgz = parseBinFile(fs.readFileSync(binPath), password || '')
       work = path.join(BACKUP_DIR, '.restore-' + process.pid + '-' + Date.now())
       fs.mkdirSync(work, { recursive: true })
@@ -403,7 +440,7 @@ module.exports = function (ctx) {
         const src = dbPath + suffix
         if (fs.existsSync(src)) fs.renameSync(src, path.join(trash, 'vehicles.db' + suffix))
       }
-      const newUploads = path.join(work, 'uploads')
+      const newUploads = zipUploads || path.join(work, 'uploads')
       const newAssets = path.join(work, 'assets')
       // 备份包不含附件时保留当前 uploads/assets，避免恢复普通数据备份后照片丢失
       if (fs.existsSync(newUploads) && fs.existsSync(ctx.uploadDir)) fs.renameSync(ctx.uploadDir, path.join(trash, 'uploads'))
@@ -412,12 +449,14 @@ module.exports = function (ctx) {
       if (fs.existsSync(newUploads)) copyDirRecursive(newUploads, ctx.uploadDir)
       if (fs.existsSync(newAssets)) copyDirRecursive(newAssets, ctx.ASSETS_DIR)
       fs.rmSync(work, { recursive: true, force: true })
+      if (zipWork) { try { fs.rmSync(zipWork, { recursive: true, force: true }) } catch (e) {} }
       if (uploadTmp) { try { fs.unlinkSync(uploadTmp) } catch (e) {} }
-      ctx.addSysLog('恢复备份', uploaded, null, req.admin.username, req.ip)
+      ctx.addSysLog('恢复备份', uploaded, zipUploads ? '迁移包（含图片）' : null, req.admin.username, req.ip)
       res.json({ success: true, message: '恢复成功，系统将在 3 秒后自动重启，请稍候重新登录' })
       setTimeout(() => { try { process.exit(0) } catch (e) {} }, 3000)
     } catch (e) {
       if (work) { try { fs.rmSync(work, { recursive: true, force: true }) } catch (e2) {} }
+      if (zipWork) { try { fs.rmSync(zipWork, { recursive: true, force: true }) } catch (e2) {} }
       if (uploadTmp) { try { fs.unlinkSync(uploadTmp) } catch (e2) {} }
       res.status(400).json({ success: false, message: e.message })
     }
