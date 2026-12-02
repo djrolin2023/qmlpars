@@ -136,47 +136,7 @@ pm2 restart qmlpars   # 完全重启
    bash install.sh --android-only
    ```
 
-> 如果机器上已有旧版 Node 且不能升级，项目实际需要 Node `>=22.5`（`node:sqlite`）。这种情况下要么单独安装 Node 22 并调整 PATH，要么改用 Docker 隔离部署。
-
-### 5. Docker 部署（Docker Hub 不可访问时）
-
-`scripts/up.sh` 不再依赖 `docker pull djrolin/qmlpars:...`，而是从 Gitee 拉取源码后使用 `docker compose up -d --build` 在本地构建。Docker Hub 不可访问时，通过 `DOCKER_MIRROR` 指定你所在网络可用的镜像加速域名即可：
-
-```bash
-DOCKER_MIRROR=镜像加速域名 bash <(curl -sSL https://gitee.com/dj_rolin/qmlpars/raw/main/scripts/up.sh)
-```
-
-`DOCKER_MIRROR` 只填写域名，不要带 `https://`，例如 `DOCKER_MIRROR=docker.m.daocloud.io`。脚本会自动为 `node`、`eclipse-temurin`、`nginx`、`certbot`、`watchtower` 等基础镜像加前缀。也可以单独设置 `NODE_IMAGE`、`JDK_IMAGE`、`NGINX_IMAGE`、`CERTBOT_IMAGE`、`WATCHTOWER_IMAGE` 覆盖。
-
-如果镜像源也不可用，请在服务器上自行导入基础镜像或在 `/etc/docker/daemon.json` 配置可用的 `registry-mirrors`。
-
-### 6. 生成自有镜像并推送到 Registry/Harbor
-
-`gitee.com/dj_rolin/qmlpars:latest` 不是标准 Docker Registry 地址；Gitee 代码仓库不能直接当镜像仓库使用。可以使用自建 Registry/Harbor，例如 `reg.jy.wl.gd.cn/qm/qmlpars:latest`。
-
-```bash
-docker login reg.jy.wl.gd.cn
-
-IMAGE_REPO=reg.jy.wl.gd.cn/qm/qmlpars APP_TAG=latest \
-  bash scripts/docker-build.sh runtime push
-
-IMAGE_REPO=reg.jy.wl.gd.cn/qm/qmlpars-builder APP_TAG=latest \
-  bash scripts/docker-build.sh builder push
-```
-
-部署时在 `.env` 中指定：
-
-```env
-RUNTIME_IMAGE=reg.jy.wl.gd.cn/qm/qmlpars:latest
-BUILDER_IMAGE=reg.jy.wl.gd.cn/qm/qmlpars-builder:latest
-```
-
-说明：
-
-- `runtime`：普通运行镜像，不含 Android SDK。
-- `builder`：带 Android SDK/JDK/Gradle，用于后台在线打包 APK。
-- 镜像名格式是 `仓库域名/命名空间/镜像名:标签`，例如 `reg.jy.wl.gd.cn/qm/qmlpars:latest`。
-- 私有仓库需要每台部署机先 `docker login`。
+> 如果机器上已有旧版 Node 且不能升级，项目实际需要 Node `>=22.5`（`node:sqlite`）。这种情况下请单独安装 Node 22 并调整 PATH，再执行安装脚本。
 
 ---
 
