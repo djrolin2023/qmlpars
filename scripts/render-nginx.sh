@@ -11,7 +11,7 @@ fi
 # 载入 DOMAIN（仅取需要的变量，避免把整份 .env 注入模板）
 set -a; . ./.env; set +a
 
-TEMPLATE="data/nginx/conf.d/qmlpars.conf.template"
+TEMPLATE="scripts/qmlpars.conf.template"
 OUT="data/nginx/conf.d/qmlpars.conf"
 mkdir -p "$(dirname "$OUT")"
 if [ ! -f "$TEMPLATE" ]; then

@@ -61,7 +61,7 @@ EOF
 fi
 
 # ---------- Step 4: 渲染 nginx 站点配置（注入 DOMAIN）----------
-bash scripts/render-nginx.sh || warn "nginx 配置渲染失败，请检查 data/nginx/conf.d/qmlpars.conf.template"
+bash scripts/render-nginx.sh || warn "nginx 配置渲染失败，请检查 scripts/qmlpars.conf.template"
 
 # ---------- Step 5: 选择 profile（是否打 APP）----------
 PROFILE="runtime"
