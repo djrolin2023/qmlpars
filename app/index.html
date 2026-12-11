@@ -234,7 +234,6 @@
       </div>
       <div class="qr-area">
         <div style="font-size:14px;margin-bottom:6px;">手机扫码，自动下载最新版 APK</div>
-        <div class="hero-meta" style="margin:0;">二维码链接：<span id="qrUrl" style="color:var(--accent);word-break:break-all;">加载中…</span></div>
         <div class="hero-meta" style="margin-top:8px;">若无下载入口，可直接扫描本二维码安装。</div>
       </div>
     </div>
@@ -330,13 +329,11 @@
         var dlUrl = location.origin + '/app/downloads/' + encodeURIComponent(d.outName);
         dlBtn.href = dlUrl;
         dlBtn.setAttribute('download', d.outName);
-        document.getElementById('qrUrl').textContent = dlUrl;
         setQr(dlUrl);
       } else {
         // 暂无安装包：隐藏下载按钮，但二维码仍展示（指向落地页本身，扫码可进本页）
         dlBtn.style.display = 'none';
         noApkBox.style.display = 'block';
-        document.getElementById('qrUrl').textContent = location.href;
         setQr(location.href);
       }
     } catch (e) {
