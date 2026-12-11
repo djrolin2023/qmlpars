@@ -122,7 +122,9 @@ tui_gauge_begin() {
 }
 tui_gauge_set() {
   local pct="$1" text="$2"
-  [ -z "$TUI_BIN" ] && { printf '\r[%s%%] %s' "$pct" "$text" >/dev/tty 2>/dev/null || printf '[%s%%] %s\n' "$pct" "$text"; return; }
+  # 无 TUI（管道 / 面板 / 无控制终端执行）时直接按行输出；
+  # 不再写 /dev/tty，避免 "No such device or address" 干扰日志
+  [ -z "$TUI_BIN" ] && { printf '[%s%%] %s\n' "$pct" "$text"; return; }
   [ -n "$TUI_GAUGE_PID" ] && { echo "$pct"; sleep 0.03; } > /proc/$TUI_GAUGE_PID/fd/0 2>/dev/null || true
 }
 tui_gauge_end() {
