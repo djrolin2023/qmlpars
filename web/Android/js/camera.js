@@ -53,6 +53,21 @@ function startLightCheck(){
     }
   }, 1500);
 }
+let wakeLock=null;
+async function acquireWakeLock(){
+  try{
+    if(!('wakeLock' in navigator) || wakeLock) return;
+    wakeLock=await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', ()=>{ wakeLock=null; });
+  }catch(e){ wakeLock=null; }
+}
+function releaseWakeLock(){
+  try{ if(wakeLock){ wakeLock.release(); wakeLock=null; } }catch(e){}
+}
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden) releaseWakeLock();
+  else if(scanning) acquireWakeLock();
+});
 async function openCam(facing){
   try{
     if(!window.isSecureContext){
@@ -81,8 +96,9 @@ async function openCam(facing){
     if(scanning) startAutoScan();
     setCamStatus(); updateScanBtn();
     startLightCheck();
+    acquireWakeLock();
   }catch(e){
-    try{ stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1920 }, height:{ ideal:1080 } }, audio:false }); document.getElementById('video').srcObject=stream; if(scanning) startAutoScan(); setCamStatus(); updateScanBtn(); startLightCheck(); }
+    try{ stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1920 }, height:{ ideal:1080 } }, audio:false }); document.getElementById('video').srcObject=stream; if(scanning) startAutoScan(); setCamStatus(); updateScanBtn(); startLightCheck(); acquireWakeLock(); }
     catch(e2){ document.getElementById('camStatus').textContent='无法访问摄像头'; }
   }
 }
@@ -90,7 +106,7 @@ function setCamStatus(){
   const el=document.getElementById('camStatus');
   if(el) el.textContent = scanning ? '扫描中… 对准车牌即可自动识别' : '已暂停';
 }
-function stopCam(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } if(scanTimer){ clearTimeout(scanTimer); clearInterval(scanTimer); scanTimer=null; } if(lightTimer){ clearInterval(lightTimer); lightTimer=null; } scanning=true; scanState='auto'; updateScanBtn(); }
+function stopCam(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } if(scanTimer){ clearTimeout(scanTimer); clearInterval(scanTimer); scanTimer=null; } if(lightTimer){ clearInterval(lightTimer); lightTimer=null; } scanning=true; scanState='auto'; _failCount=0; releaseWakeLock(); updateScanBtn(); }
 // auto | paused | manual
 function updateScanBtn(){
   const btn=document.getElementById('stopBtn');
@@ -105,10 +121,11 @@ function updateScanBtn(){
 }
 function startScanning(){
   // 真正恢复自动扫描（不含互递归调用）
-  scanState='auto'; scanning=true;
+  scanState='auto'; scanning=true; _failCount=0;
   closeResult();
   document.getElementById('camStatus').textContent='扫描中… 对准车牌即可自动识别';
   updateScanBtn();
+  acquireWakeLock();
   if(scanTimer){ clearTimeout(scanTimer); clearInterval(scanTimer); scanTimer=null; }
   if(stream) startAutoScan();
 }
@@ -134,17 +151,21 @@ function onScanSuccess(){
   scanning=false;
   if(scanTimer){ clearInterval(scanTimer); scanTimer=null; }
   scanState='manual';
+  // 同步状态文案，避免停在“扫描中…”造成仍在扫描的错觉
+  const st=document.getElementById('camStatus');
+  if(st) st.textContent='识别完成，点击“继续扫描”重新开始';
   updateScanBtn();
 }
 let _recognizing=false;
+let _failCount=0;
 async function doScanOnce(manual){
-  if(!stream || _recognizing) return false;
+  if(!stream || _recognizing) return 'skip';
   const v=document.getElementById('video');
   const vw=v.videoWidth, vh=v.videoHeight;
-  if(!vw||!vh) return false;
-  // 发送完整帧（不裁剪，避免车牌过小导致 OCR 失败）；适当缩小以加快上传与识别
+  if(!vw||!vh) return 'skip';
+  // 发送完整帧（不裁剪，避免车牌过小导致 OCR 失败）；1280 兼顾远距离车牌与上传耗时
   let w=vw, h=vh;
-  const max=960;
+  const max=1280;
   if(w>max || h>max){
     if(w>h){ h=Math.round(h*max/w); w=max; }
     else { w=Math.round(w*max/h); h=max; }
@@ -160,27 +181,36 @@ async function doScanOnce(manual){
     const r=await userFetch(API+'/api/recognize',{method:'POST',body:fd});
     const j=await r.json();
     const plateNo=(j.data&&j.data.plateNo)?j.data.plateNo:j.plateNo;
-    if(j.success&&plateNo){ showResult(plateNo,j.data); onScanSuccess(); return true; }
+    if(j.success&&plateNo){ _failCount=0; showResult(plateNo,j.data); onScanSuccess(); return 'ok'; }
     else {
-      document.getElementById('camStatus').textContent='未识别到车牌，请对准车牌、保持光线充足';
+      // 图像质检失败时展示后端的具体原因（模糊/过暗/反光），其余情况沿用通用提示
+      const qMsg = (j.data && j.data.quality && j.message) ? j.message : '';
+      document.getElementById('camStatus').textContent = qMsg || '未识别到车牌，请对准车牌、保持光线充足';
       // 仅在自动扫描进行中才播报（手动查询/暂停/出结果待继续时不播）
       if(scanState==='auto' && scanning){
         const ns=Date.now();
         if(ns-_lastNoResult>4000){ _lastNoResult=ns; playSound('noresult'); }   // 4 秒内不重复播报
       }
+      _failCount++;
     }
-  }catch(e){ document.getElementById('camStatus').textContent='网络异常，识别请求失败，请重试'; }
+  }catch(e){ document.getElementById('camStatus').textContent='网络异常，识别请求失败，请重试'; return 'error'; }
   finally{ _recognizing=false; }
-  return false;
+  return 'miss';
 }
 function startAutoScan(){
   if(scanTimer) return;
   const loop=async ()=>{
     if(!stream || !scanning){ return; }
     if(scanState==='auto'){
-      await doScanOnce(false);
-      // 识别一完成立即拍下一帧（无需固定等 2s）；仅做极短冷却避免瞬间狂发
-      if(scanning && scanState==='auto') scanTimer=setTimeout(loop, 250);
+      const res=await doScanOnce(false);
+      // 自适应间隔：正常 550ms；连续失败 1.2s；网络异常 3s；空帧 250ms
+      if(scanning && scanState==='auto'){
+        let delay=550;
+        if(res==='error') delay=3000;
+        else if(res==='skip') delay=250;
+        else if(_failCount>=3) delay=1200;
+        scanTimer=setTimeout(loop, delay);
+      }
     }
   };
   scanTimer=setTimeout(loop, 0);

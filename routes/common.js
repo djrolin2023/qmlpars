@@ -14,4 +14,11 @@ function isVehicleValid(v) {
   return Date.now() <= end
 }
 
-module.exports = { DB_PATH, isVehicleValid }
+// SQL 侧“长期有效”判定，必须与 isVehicleValid 保持一致：
+// NULL / 空串 / '长期' / "2026-09-06~"（只填开始日期，结束留空）都视为长期有效。
+// 否则这类车辆会被大屏统计和列表筛选全部漏掉。
+const LONG_VALID_SQL = "(validUntil IS NULL OR validUntil = '' OR validUntil = '长期' OR (instr(validUntil,'~') > 0 AND substr(validUntil, instr(validUntil,'~')+1) = ''))"
+// 有效期结束日期表达式（区间取 ~ 之后；无 ~ 时取原值）
+const VALID_END_SQL = "CASE WHEN instr(validUntil,'~') > 0 THEN substr(validUntil, instr(validUntil,'~')+1) ELSE validUntil END"
+
+module.exports = { DB_PATH, isVehicleValid, LONG_VALID_SQL, VALID_END_SQL }

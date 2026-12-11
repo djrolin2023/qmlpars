@@ -4,4 +4,16 @@
     <string name="title_activity_main">乾明车牌识别</string>
     <string name="package_name">cn.qmlpars.com</string>
     <string name="custom_url_scheme">cn.qmlpars.com</string>
+    <!-- 长按图标快捷方式 -->
+    <string name="shortcut_plate_short">车牌识别</string>
+    <string name="shortcut_plate_long">车牌识别 - 打开摄像头扫描车牌</string>
+    <string name="shortcut_vehicles_short">车辆管理</string>
+    <string name="shortcut_vehicles_long">车辆管理 - 新增、查询与编辑车辆</string>
+    <!-- 桌面小部件 -->
+    <string name="widget_quick_name">快捷入口</string>
+    <string name="widget_quick_desc">一键进入车牌识别或车辆管理</string>
+    <string name="widget_info_name">今日识别</string>
+    <string name="widget_info_desc">显示今日识别次数与最近识别车牌（需登录）</string>
+    <string name="widget_today_label">今日识别（次）</string>
+    <string name="widget_loading">正在加载…</string>
 </resources>

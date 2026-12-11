@@ -21,6 +21,22 @@ module.exports = function (ctx) {
   fs.mkdirSync(BACKUP_UPLOAD_DIR, { recursive: true })
   const BACKUP_MAGIC = Buffer.from('QMBK01', 'ascii')
 
+  // 清理历史恢复/打包临时目录（异常中断会残留 trash-* / .restore-* 等），仅清理 24 小时前的
+  function cleanupTempDirs() {
+    try {
+      const now = Date.now()
+      for (const name of fs.readdirSync(BACKUP_DIR)) {
+        if (!/^(trash-|\.restore-|\.build-|\.migrate-|\.ziprestore-)/.test(name)) continue
+        const p = path.join(BACKUP_DIR, name)
+        try {
+          const st = fs.statSync(p)
+          if (now - st.mtimeMs > 24 * 3600 * 1000) fs.rmSync(p, { recursive: true, force: true })
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  cleanupTempDirs()
+
   // settings 表读写（与系统设置共用，key/value）
   function getSetting(k, def) {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(k)
@@ -30,6 +46,35 @@ module.exports = function (ctx) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v)
   }
 
+  // 合并迁移包内的 config.env：只迁移 OCR 相关配置；
+  // 端口/管理员/路径等机器相关项（含 JAVA_HOME、ANDROID_*）一律保留本机
+  function mergeConfigEnv(srcEnv) {
+    const importable = /^(BAIDU_|TENCENT_|ALIYUN_|HUAWEI_|CUSTOM_OCR_)/
+    const extra = new Set(['OCR_PROVIDER'])
+    const envPath = path.join(__dirname, '..', '.env')
+    const incoming = new Map()
+    for (const line of fs.readFileSync(srcEnv, 'utf8').split(/\r?\n/)) {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line)
+      if (!m || !(importable.test(m[1]) || extra.has(m[1]))) continue
+      incoming.set(m[1], m[2])
+    }
+    if (!incoming.size) return 0
+    const orig = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : []
+    const written = new Set()
+    const out = orig.map(line => {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line)
+      if (!m || !incoming.has(m[1]) || written.has(m[1])) return line
+      written.add(m[1])
+      return `${m[1]}=${incoming.get(m[1])}`
+    })
+    while (out.length && out[out.length - 1] === '') out.pop()
+    for (const [k, v] of incoming) {
+      if (!written.has(k)) out.push(`${k}=${v}`)
+    }
+    fs.writeFileSync(envPath, out.join('\n').replace(/\n*$/, '\n'))
+    return incoming.size
+  }
+
   // 生成一次数据备份（仅数据库，可加密），返回 .bin 文件信息
   function createBackup(password) {
     const bin = makeBinFile(buildDataBin(), password)
@@ -37,7 +82,7 @@ module.exports = function (ctx) {
     const binName = `qmlpars-backup-${stamp}.bin`
     fs.writeFileSync(path.join(BACKUP_DIR, binName), bin)
     const st = fs.statSync(path.join(BACKUP_DIR, binName))
-    return { file: binName, size: st.size, time: st.mtimeMs, encrypted: !!password }
+    return { file: binName, size: st.size, time: st.mtimeMs, encrypted: !!password, archiveEncrypted: !!password }
   }
 
   // 生成迁移包：数据备份(.bin) + 全部上传图片(uploads) -> .zip（可加密）
@@ -61,17 +106,37 @@ module.exports = function (ctx) {
       }
     }
     // 3) 打包成 zip（可加密）—— 优先用系统 zip，缺失时用 Node 内置生成未加密 zip
+    // archiveEncrypted：外层 zip 是否带密码。系统无 zip 时走 Node 兜底（外层无密码），
+    // 但内层 backup.bin 始终按密码加密，因此数据本身仍是加密的。
+    let archiveEncrypted = false
+    let includesConfig = false
     try {
       const args = ['-r', '-q']
       if (password) { args.push('-P', password) }
       args.push(zipPath, '.')
       execFileSync('zip', args, { cwd: work, stdio: 'pipe' })
+      archiveEncrypted = !!password
+      // 整机迁移：仅在设置了密码时把 .env 追加进已加密 zip，避免明文密钥外泄；
+      // 系统无 zip 走 Node 兜底时不追加（外层无加密能力）。
+      if (password) {
+        const envSrc = path.join(__dirname, '..', '.env')
+        if (fs.existsSync(envSrc)) {
+          fs.copyFileSync(envSrc, path.join(work, 'config.env'))
+          try {
+            execFileSync('zip', ['-q', '-P', password, zipPath, 'config.env'], { cwd: work, stdio: 'pipe' })
+            includesConfig = true
+          } catch (e) {
+            try { fs.unlinkSync(path.join(work, 'config.env')) } catch (_) {}
+            includesConfig = false
+          }
+        }
+      }
     } catch (e) {
       buildZipWithNode(path.join(work), zipPath)
     }
     fs.rmSync(work, { recursive: true, force: true })
     const st = fs.statSync(zipPath)
-    return { file: zipName, size: st.size, time: st.mtimeMs, encrypted: !!password }
+    return { file: zipName, size: st.size, time: st.mtimeMs, encrypted: !!password, archiveEncrypted, includesConfig }
   }
 
   // 纯 Node 实现的简单 zip 打包（存储模式，不压缩；无密码加密能力），仅作系统无 zip 时的兜底
@@ -221,8 +286,15 @@ module.exports = function (ctx) {
       const mode = body.mode === 'migrate' ? 'migrate' : 'data'
       const info = mode === 'migrate' ? createMigrateZip(password) : createBackup(password)
       const label = mode === 'migrate' ? '打包迁移' : '创建备份'
-      ctx.addSysLog(label, info.file, password ? '已加密' : '未加密', req.admin.username, req.ip)
-      res.json({ success: true, mode, ...info, message: mode === 'migrate' ? '迁移包已生成' : '备份成功' })
+      const encLabel = !password ? '未加密' : (info.archiveEncrypted === false ? '内容已加密（外层未加密）' : '已加密')
+      ctx.addSysLog(label, info.file, encLabel, req.admin.username, req.ip)
+      let message = mode === 'migrate' ? '迁移包已生成' : '备份成功'
+      if (mode === 'migrate') {
+        if (info.includesConfig) message += '（已包含配置文件 .env）'
+        else if (password) message += '（配置文件未能写入，未包含 .env）'
+        else message += '（未设置密码，未包含 .env；如需整机迁移请设置密码）'
+      }
+      res.json({ success: true, mode, ...info, message })
     } catch (e) {
       res.status(500).json({ success: false, message: e.message })
     }
@@ -422,7 +494,7 @@ module.exports = function (ctx) {
         throw new Error('备份包包含不安全的路径，已拒绝解压')
       }
     }
-    execFileSync('tar', ['-xzf', tgzPath, '-C', work, '--no-absolute-names', '--no-same-owner'], { stdio: 'pipe' })
+    execFileSync('tar', ['-xzf', tgzPath, '-C', work, '--no-same-owner'], { stdio: 'pipe' })
       const newDb = path.join(work, 'vehicles.db')
       if (!fs.existsSync(newDb)) throw new Error('备份内容不完整：缺少 vehicles.db')
       try {
@@ -448,6 +520,13 @@ module.exports = function (ctx) {
       fs.copyFileSync(newDb, dbPath)
       if (fs.existsSync(newUploads)) copyDirRecursive(newUploads, ctx.uploadDir)
       if (fs.existsSync(newAssets)) copyDirRecursive(newAssets, ctx.ASSETS_DIR)
+      // 数据落盘成功后再合并 config.env（保留本机端口/管理员，恢复 OCR 等配置）
+      if (zipWork) {
+        const zc = path.join(zipWork, 'config.env')
+        if (fs.existsSync(zc)) {
+          try { mergeConfigEnv(zc) } catch (e) { /* 配置合并失败不阻塞数据恢复 */ }
+        }
+      }
       fs.rmSync(work, { recursive: true, force: true })
       if (zipWork) { try { fs.rmSync(zipWork, { recursive: true, force: true }) } catch (e) {} }
       if (uploadTmp) { try { fs.unlinkSync(uploadTmp) } catch (e) {} }

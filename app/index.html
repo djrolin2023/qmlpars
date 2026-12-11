@@ -376,6 +376,15 @@
   // 拉取最新安装包信息与历史记录（此前函数已定义但未触发，导致页面无安装包）
   loadLatest();
   loadHistory();
+  // APP 内打开本页时，APK 链接交给原生下载并自动拉起安装（WebView 自身不会触发下载）
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href*="/app/downloads/"]') : null;
+    if (!a) return;
+    var bridge = window.QmlparsApp;
+    if (!bridge || typeof bridge.installUpdate !== 'function') return;
+    e.preventDefault();
+    bridge.installUpdate(location.origin + a.getAttribute('href'));
+  }, true);
 </script>
 </body>
 </html>

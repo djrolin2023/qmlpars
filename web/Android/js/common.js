@@ -15,7 +15,25 @@ const API = (_rawApi || '').replace(/\/+$/, '');
 /* ============ 用户登录门禁 ============ */
 const USER_TOKEN_KEY='qmlpars_user_token';
 function getUserToken(){ return localStorage.getItem(USER_TOKEN_KEY)||''; }
-function setUserToken(t){ if(t) localStorage.setItem(USER_TOKEN_KEY,t); else localStorage.removeItem(USER_TOKEN_KEY); }
+function setUserToken(t){
+  if(t) localStorage.setItem(USER_TOKEN_KEY,t); else localStorage.removeItem(USER_TOKEN_KEY);
+  // 同步登录态给原生（桌面「今日识别」小部件需要 token 判断是否登录）
+  try{
+    if(window.QmlparsApp){
+      if(t && typeof window.QmlparsApp.setAuthToken==='function') window.QmlparsApp.setAuthToken(t);
+      else if(!t && typeof window.QmlparsApp.clearAuthToken==='function') window.QmlparsApp.clearAuthToken();
+    }
+  }catch(e){}
+}
+// 页面加载时把已有登录态补同步给原生（APP 升级/重启后无需重新登录）
+try{
+  var _nativeToken=getUserToken();
+  if(_nativeToken && window.QmlparsApp && typeof window.QmlparsApp.setAuthToken==='function'){
+    window.QmlparsApp.setAuthToken(_nativeToken);
+  }
+}catch(e){}
+/* 当前登录用户角色（admin/manager/user）：用于前端按权限隐藏编辑/删除入口 */
+function getUserRole(){ return localStorage.getItem('qmlpars_user_role')||'user'; }
 
 /* 带用户 token 的 fetch：自动加 x-user-token，401 needLogin 时跳登录页 */
 async function userFetch(url, opts){
@@ -27,6 +45,29 @@ async function userFetch(url, opts){
     if(j&&j.needLogin){ goLogin(); }
   }
   return r;
+}
+
+/* 安全：鉴权图片不用 token 拼 URL，改为 fetch + 请求头 → Blob URL */
+async function authImageBlobUrl(url){
+  if(!url) return null;
+  try{
+    const headers={};
+    const at=(typeof getToken==='function')?getToken():'';
+    const ut=getUserToken();
+    if(at) headers['x-admin-token']=at;
+    if(ut) headers['x-user-token']=ut;
+    const res=await fetch(url,{headers,cache:'no-store'});
+    if(!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  }catch(_){ return null; }
+}
+function loadAuthImage(img, url, onFail){
+  if(!img) return;
+  if(!url){ if(onFail) onFail(); return; }
+  authImageBlobUrl(url).then(blobUrl=>{
+    if(blobUrl){ img.src=blobUrl; img.dataset.blobUrl=blobUrl; }
+    else if(onFail) onFail();
+  });
 }
 
 /* 站点名称（来自后台设置 COMPANY_NAME，避免硬编码）。带缓存与回退 */
@@ -188,7 +229,7 @@ async function checkLogin(){
     const to=setTimeout(()=>ctrl.abort(), 6000);
     const r=await fetch(API+'/api/auth/me',{headers:{'x-user-token':t}, signal:ctrl.signal});
     clearTimeout(to);
-    if(r.ok){ const j=await r.json(); return !!(j&&j.success); }
+    if(r.ok){ const j=await r.json(); if(j&&j.success){ try{ if(j.data&&j.data.role) localStorage.setItem('qmlpars_user_role', j.data.role); }catch(_){} return true; } }
   } catch(_){}
   return false;
 }
@@ -201,27 +242,12 @@ function renderUserArea(){
   topUser.innerHTML='';
   if(!token) return;
   const wrap=document.createElement('div'); wrap.className='user-dropdown';
-  const toggle=document.createElement('button'); toggle.className='user-dropdown-toggle';
-  toggle.innerHTML='<span class="user-dropdown-name">加载中…</span><span class="caret">▼</span>';
-  const menu=document.createElement('div'); menu.className='user-dropdown-menu';
-  menu.innerHTML='<button class="user-dropdown-item" data-action="changePwd">修改密码</button><button class="user-dropdown-item" data-action="logout">退出登录</button>';
-  wrap.appendChild(toggle); wrap.appendChild(menu); topUser.appendChild(wrap);
+  // 账号信息收起，改为齿轮图标进入设置
+  const toggle=document.createElement('button'); toggle.className='user-dropdown-toggle'; toggle.title='设置';
+  toggle.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.2.5.67.85 1.21 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+  wrap.appendChild(toggle); topUser.appendChild(wrap);
 
-  // 切换下拉
-  toggle.addEventListener('click', e=>{ e.stopPropagation(); wrap.classList.toggle('open'); });
-  document.addEventListener('click', ()=> wrap.classList.remove('open'));
-  menu.addEventListener('click', e=>{
-    const item=e.target.closest('[data-action]'); if(!item) return;
-    const action=item.getAttribute('data-action');
-    wrap.classList.remove('open');
-    if(action==='logout') goLogout();
-    if(action==='changePwd') openChangePwd();
-  });
-
-  fetch(API+'/api/auth/me',{headers:{'x-user-token':token}}).then(r=>r.json()).then(j=>{
-    if(j&&j.success&&j.data){ toggle.querySelector('.user-dropdown-name').textContent=(j.data.name?j.data.name+'（'+j.data.username+'）':j.data.username); }
-    else { toggle.querySelector('.user-dropdown-name').textContent='已登录'; }
-  }).catch(()=>{ toggle.querySelector('.user-dropdown-name').textContent='已登录'; });
+  toggle.addEventListener('click', e=>{ e.stopPropagation(); openSettings(); });
 }
 
 /* 打开/关闭修改密码弹窗 */
@@ -288,6 +314,7 @@ async function doLogin(username, password, autoLogin){
   if(!j){ return {ok:false, msg:'服务器返回为空'}; }
   if(j.success && j.data && j.data.token){
     setUserToken(j.data.token);
+    try { localStorage.setItem('qmlpars_user_role', j.data.role || 'user'); } catch(_){}
     // 自动登录：记住账号并标记，下次直接进入；未勾选则不标记
     try {
       localStorage.setItem('guard_auto_login', autoLogin ? '1' : '');
@@ -321,6 +348,7 @@ async function doLogin(username, password, autoLogin){
 async function goLogout(){
   const t=getUserToken();
   setUserToken('');
+  try { localStorage.removeItem('qmlpars_user_role'); } catch(_){}
   try { localStorage.removeItem('guard_auto_login'); } catch(_){}
   if(t){ try{ await fetch(API+'/api/auth/logout',{method:'POST',headers:{'x-user-token':t}}); }catch(_){} }
   location.replace('logout.html');
@@ -442,13 +470,8 @@ function showNotFound(html){
   if(el) el.innerHTML='<div class="id-card"><div class="id-badge no">未找到</div><div class="id-info" style="text-align:center;color:var(--sub)">'+html+'</div></div>';
 }
 function row(k,v){ return '<div class="row"><span class="k">'+esc(k)+'</span><span class="v">'+esc(v)+'</span></div>'; }
-function imgUrlWithToken(url){
-  if(!url) return url;
-  if(/[?&]token=/.test(url)) return url;
-  const t=getUserToken();
-  if(!t) return url;
-  return url + (url.indexOf('?')>=0 ? '&' : '?') + 'token=' + encodeURIComponent(t);
-}
+// 安全：不再往 URL 拼 token，返回裸 URL；图片加载改用 loadAuthImage()
+function imgUrlWithToken(url){ return url || ''; }
 
 /* ============ 归属地（车牌 → 省·市） ============
  * Bug#10 修复：原代码 fetch('/admin/js/plate-areas.json') 在 H5 部署于子路径
@@ -519,8 +542,12 @@ function plateType(plate){
   return 'blue';
 }
 function plateHtml(plate){
+  // 安全：车牌来自 OCR 或用户输入，必须转义后再拼入 innerHTML
   const p = String(plate || '').trim().toUpperCase().replace(/·/g,'');
-  const prov = p.charAt(0), letter = p.charAt(1), rest = p.slice(2);
+  const escHtml = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const prov = escHtml(p.charAt(0)), letter = escHtml(p.charAt(1)), rest = escHtml(p.slice(2));
   const sep = plateType(plate) === 'green'
     ? '<span class="ev-mark"><img src="/static/images/ev-plate-mark.png" alt="新能源"></span>'
     : '<span class="prov"></span>';
@@ -592,9 +619,10 @@ function renderDetail(v, modalId){
   const thumb = modal.querySelector('#dThumb');
   const photoUrl = (v.photoUrl) ? imgUrlWithToken(v.photoUrl) : '';
   if(v.photo && photoUrl && thumbImg){
-    thumbImg.src = photoUrl; thumbImg.style.display = '';
+    thumbImg.style.display = '';
+    loadAuthImage(thumbImg, photoUrl);
     if(thumbEmpty) thumbEmpty.style.display = 'none';
-    if(thumb){ thumb.onclick = () => zoomPhoto(photoUrl); thumb.style.cursor = 'pointer'; }
+    if(thumb){ thumb.onclick = async () => { const b=await authImageBlobUrl(photoUrl); if(b) zoomPhoto(b); }; thumb.style.cursor = 'pointer'; }
   } else if(thumbImg){
     thumbImg.removeAttribute('src'); thumbImg.style.display = 'none';
     if(thumbEmpty) thumbEmpty.style.display = '';
@@ -641,7 +669,7 @@ function showResult(plate, data){
     const photoUrl = v.photoUrl ? imgUrlWithToken(v.photoUrl) : '';
     const hasPhoto = !!(v.photo && String(v.photo).trim());
     const thumbInner = (hasPhoto && photoUrl)
-      ? '<img src="'+esc(photoUrl)+'" alt="车辆缩略图" onclick="zoomPhoto(\''+esc(photoUrl)+'\')" onerror="this.style.display=\'none\'">'
+      ? '<img data-auth-photo="'+esc(photoUrl)+'" src="" alt="车辆缩略图" onerror="this.style.display=\'none\'">'
       : '<div class="d-thumb-empty" title="暂无车辆图片">' +
           '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11h.5a1.5 1.5 0 0 1 1.5 1.5V17a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4.5A1.5 1.5 0 0 1 4.5 11H5zm2.1 0h9.8l-1.1-3.2a.5.5 0 0 0-.47-.35H8.67a.5.5 0 0 0-.47.35L7.1 11zM7.5 14a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm9 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z"/></svg>' +
         '</div>';
@@ -668,6 +696,13 @@ function showResult(plate, data){
           '<div class="d-row"><div class="d-label">备注</div><div class="d-value">'+(v.remark?esc(v.remark):'-')+'</div></div>' +
         '</div>' +
       '</div>';
+    // 安全：异步加载鉴权照片（URL 不含 token）
+    const authImg = el.querySelector('img[data-auth-photo]');
+    if(authImg){
+      loadAuthImage(authImg, authImg.getAttribute('data-auth-photo'));
+      const thumbWrap = authImg.parentElement;
+      if(thumbWrap){ thumbWrap.style.cursor='pointer'; thumbWrap.onclick=async()=>{ const b=await authImageBlobUrl(authImg.getAttribute('data-auth-photo')); if(b) zoomPhoto(b); }; }
+    }
     playSound('success');
   } else {
     el.innerHTML =
@@ -728,4 +763,353 @@ async function copyLink(){
     try{ document.execCommand('copy'); toast('分享文字已复制，去粘贴吧'); }catch(e){ toast('复制失败，请手动复制'); }
     document.body.removeChild(ta);
   }
+}
+
+/* APP 新版本检测：仅对构建时注入版本号的 APP 生效（UA: qmlparsAPP/x.y.z） */
+function _verParts(v){ return String(v||'').split('.').map(n=>parseInt(n,10)||0); }
+function _verGt(a,b){
+  const x=_verParts(a), y=_verParts(b);
+  for(let i=0;i<Math.max(x.length,y.length);i++){
+    const xi=x[i]||0, yi=y[i]||0;
+    if(xi!==yi) return xi>yi;
+  }
+  return false;
+}
+/* APP 内更新：优先调用原生下载并拉起安装（window.QmlparsApp），无桥接时回退下载页 */
+async function startAppUpdate(tip){
+  const bridge = window.QmlparsApp;
+  if(!bridge || typeof bridge.installUpdate!=='function'){ location.href='/app'; return; }
+  try{
+    if(tip) tip.textContent='正在获取安装包…';
+    let name='';
+    try{
+      const r=await fetch('/api/buildapp/latest?_='+Date.now(),{cache:'no-store'});
+      if(r.ok){ const j=await r.json(); name=(j&&j.data&&j.data.outName)||''; }
+    }catch(e){}
+    if(!name){
+      if(tip) tip.textContent='未找到安装包，请到下载页手动下载';
+      location.href='/app'; return;
+    }
+    if(tip) tip.textContent='正在下载新版本…';
+    bridge.installUpdate(location.origin + '/app/downloads/' + encodeURIComponent(name));
+  }catch(e){ location.href='/app'; }
+}
+async function checkAppUpdate(){
+  try{
+    const m=/qmlparsAPP\/(\d+(?:\.\d+)*)/i.exec(navigator.userAgent||'');
+    if(!m) return;
+    const cur=m[1];
+    const r=await fetch('/version.json?_='+Date.now(),{cache:'no-store'});
+    if(!r.ok) return;
+    const j=await r.json();
+    const latest=(j&&j.version)||'';
+    if(!latest||!_verGt(latest,cur)) return;
+    try{ if(localStorage.getItem('qmlpars_app_ignore')===latest) return; }catch(e){}
+    if(document.getElementById('appUpdateBar')) return;
+    const bar=document.createElement('div');
+    bar.id='appUpdateBar';
+    bar.style.cssText='position:fixed;left:12px;right:12px;bottom:18px;z-index:9999;background:#0f172a;color:#fff;border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:13px';
+    const tip=document.createElement('span'); tip.style.flex='1'; tip.textContent='发现新版本 v'+latest;
+    const go=document.createElement('button'); go.type='button'; go.textContent='立即更新'; go.style.cssText='background:#2563eb;color:#fff;padding:6px 12px;border-radius:8px;border:0;font-size:13px;cursor:pointer';
+    go.onclick=function(){ go.disabled=true; startAppUpdate(tip); };
+    const ig=document.createElement('button'); ig.type='button'; ig.textContent='忽略'; ig.style.cssText='background:transparent;border:0;color:#94a3b8;font-size:13px';
+    ig.onclick=()=>{ try{ localStorage.setItem('qmlpars_app_ignore',latest); }catch(e){} bar.remove(); };
+    bar.appendChild(tip); bar.appendChild(go); bar.appendChild(ig);
+    document.body.appendChild(bar);
+  }catch(e){}
+}
+window.addEventListener('load', function(){ setTimeout(checkAppUpdate, 2000); });
+
+/* ================= APP 设置（齿轮入口） ================= */
+const OFFLINE_PKG_KEY='qmlpars_offline_pkg';
+const OFFLINE_META_KEY='qmlpars_offline_meta';
+
+function nativeApp(){ try{ return window.QmlparsApp||null }catch(e){ return null } }
+
+function ensureSettingsUI(){
+  if(document.getElementById('appSettingsMask')) return;
+  const style=document.createElement('style');
+  style.textContent=`
+  .as-mask{position:fixed;inset:0;background:rgba(2,6,23,.66);backdrop-filter:blur(3px);z-index:9998;display:none;align-items:center;justify-content:center;padding:18px}
+  .as-mask.show{display:flex}
+  .as-card{width:100%;max-width:420px;max-height:86vh;overflow:auto;background:#0F172A;border:1px solid #1E293B;border-radius:16px;color:#E2E8F0;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+  .as-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 10px;font-size:16px;font-weight:600}
+  .as-head button{background:transparent;border:0;color:#94A3B8;font-size:20px;line-height:1;cursor:pointer}
+  .as-user{padding:0 18px 10px;color:#64748B;font-size:12px;border-bottom:1px solid #1E293B}
+  .as-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:14px 18px;background:transparent;border:0;border-bottom:1px solid #16202E;color:#E2E8F0;font-size:14px;text-align:left}
+  .as-row:active{background:#16202E}
+  .as-row.danger{color:#F87171}
+  .as-label{display:block;font-size:14px}
+  .as-sub{display:block;color:#64748B;font-size:12px;margin-top:3px}
+  .as-col{display:block}
+  .as-progress{height:4px;background:#1E293B;border-radius:4px;margin:10px 18px 0;overflow:hidden;display:none}
+  .as-progress.show{display:block}
+  .as-progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1890FF,#36CFC9);transition:width .2s}
+  .as-btn{margin:10px 18px 14px;width:calc(100% - 36px);padding:10px;border-radius:10px;border:1px solid rgba(56,189,248,.4);background:rgba(24,144,255,.14);color:#4CB3FF;font-size:14px}
+  .as-btn:disabled{opacity:.6}
+  .as-switch{position:relative;width:46px;height:26px;flex:none}
+  .as-switch input{opacity:0;width:0;height:0}
+  .as-switch i{position:absolute;inset:0;background:#334155;border-radius:20px;transition:.2s}
+  .as-switch i:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .as-switch input:checked + i{background:linear-gradient(135deg,#1890FF,#36CFC9)}
+  .as-switch input:checked + i:before{transform:translateX(20px)}
+  .as-tip{padding:12px 18px 16px;color:#475569;font-size:11px;line-height:1.5}
+  .as-toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:rgba(15,23,42,.96);color:#E2E8F0;border:1px solid #1E293B;padding:9px 16px;border-radius:10px;font-size:13px;z-index:9999;opacity:0;transition:opacity .2s;pointer-events:none}
+  .as-toast.show{opacity:1}
+  .as-input{display:block;width:100%;margin-top:10px;padding:11px 12px;border-radius:10px;border:1px solid #1E293B;background:#0B1118;color:#E2E8F0;font-size:14px;outline:none}
+  .as-input:focus{border-color:#38BDF8}`;
+  document.head.appendChild(style);
+
+  const mask=document.createElement('div');
+  mask.id='appSettingsMask'; mask.className='as-mask';
+  mask.innerHTML=`<div class="as-card" role="dialog" aria-label="设置">
+    <div class="as-head"><span>设置</span><button id="asClose" aria-label="关闭">✕</button></div>
+    <div class="as-user" id="asUser">当前账号：—</div>
+    <button class="as-row" id="asClear"><span><span class="as-label">清除缓存</span><span class="as-sub">清理页面与图片缓存，保留登录状态</span></span><span style="color:#64748B">›</span></button>
+    <div class="as-row as-col">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <span><span class="as-label">离线数据包</span><span class="as-sub" id="asOfflineMeta">未下载</span></span>
+      </div>
+      <div class="as-progress" id="asOfflineProg"><i id="asOfflineBar"></i></div>
+      <button class="as-btn" id="asOfflineBtn">下载 / 更新</button>
+    </div>
+    <div class="as-row"><span class="as-label">开屏动画</span><label class="as-switch"><input type="checkbox" id="asSplash"><i></i></label></div>
+    <button class="as-row" id="asChangePwd"><span class="as-label">修改密码</span><span style="color:#64748B">›</span></button>
+    <button class="as-row danger" id="asLogout"><span class="as-label">退出登录</span><span style="color:#F87171">›</span></button>
+    <div class="as-tip">离线包仅包含车辆基础信息（车牌、车主、部门、有效期等），用于本地查询；识别仍需联网。</div>
+  </div>`;
+  document.body.appendChild(mask);
+
+  // 修改密码弹窗（独立于页面里可能不存在的 pwdModal，保证 APP 内一定能用）
+  const pwd=document.createElement('div');
+  pwd.id='asPwdMask'; pwd.className='as-mask';
+  pwd.innerHTML=`<div class="as-card" style="max-width:360px">
+    <div class="as-head"><span>修改密码</span><button id="asPwdClose" aria-label="关闭">✕</button></div>
+    <div style="padding:0 18px 18px">
+      <input id="asPwdOld" class="as-input" type="password" placeholder="当前密码" autocomplete="current-password">
+      <input id="asPwdNew" class="as-input" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password">
+      <input id="asPwdNew2" class="as-input" type="password" placeholder="确认新密码" autocomplete="new-password">
+      <div id="asPwdErr" style="color:#F87171;font-size:12px;min-height:18px;margin-top:8px"></div>
+      <button id="asPwdOk" class="as-btn" style="margin:4px 0 0;width:100%">确定修改</button>
+    </div>
+  </div>`;
+  document.body.appendChild(pwd);
+  pwd.addEventListener('click', e=>{ if(e.target===pwd) closePwdModal(); });
+  document.getElementById('asPwdClose').addEventListener('click', closePwdModal);
+  document.getElementById('asPwdOk').addEventListener('click', submitPwdModal);
+  ['asPwdOld','asPwdNew','asPwdNew2'].forEach(id=>{
+    document.getElementById(id).addEventListener('keydown', e=>{ if(e.key==='Enter') submitPwdModal(); });
+  });
+
+  mask.addEventListener('click', e=>{ if(e.target===mask) closeSettings(); });
+  document.getElementById('asClose').addEventListener('click', closeSettings);
+  document.getElementById('asClear').addEventListener('click', clearAppCache);
+  document.getElementById('asOfflineBtn').addEventListener('click', downloadOfflinePackage);
+  document.getElementById('asChangePwd').addEventListener('click', ()=>{
+    closeSettings();
+    openPwdModal();
+  });
+  document.getElementById('asLogout').addEventListener('click', ()=>{ closeSettings(); goLogout(); });
+  document.getElementById('asSplash').addEventListener('change', e=>{
+    const br=nativeApp();
+    if(br && typeof br.setSplashEnabled==='function'){
+      try{ br.setSplashEnabled(!!e.target.checked); settingsToast(e.target.checked?'已开启开屏动画':'已关闭开屏动画'); }
+      catch(err){ settingsToast('设置失败'); }
+    } else {
+      settingsToast('浏览器端不支持该设置');
+    }
+  });
+}
+
+function openSettings(){
+  ensureSettingsUI();
+  syncSplashSwitch();
+  refreshAccountInfo();
+  checkOfflineUpdate();
+  document.getElementById('appSettingsMask').classList.add('show');
+}
+function closeSettings(){
+  const m=document.getElementById('appSettingsMask'); if(m) m.classList.remove('show');
+}
+
+/* 当前账号：显示账号 + 姓名 */
+async function refreshAccountInfo(){
+  const el=document.getElementById('asUser'); if(!el) return;
+  const token=getUserToken();
+  if(!token){ el.textContent='当前账号：未登录'; return; }
+  el.textContent='当前账号：加载中…';
+  try{
+    const r=await fetch(API+'/api/auth/me',{headers:{'x-user-token':token},cache:'no-store'});
+    const j=await r.json();
+    if(j&&j.success&&j.data){
+      const d=j.data;
+      el.textContent='账号：'+(d.username||'-')+(d.name?('　姓名：'+d.name):'');
+    } else {
+      el.textContent='账号：'+(localStorage.getItem('guard_remember_user')||'已登录');
+    }
+  }catch(e){
+    el.textContent='账号：'+(localStorage.getItem('guard_remember_user')||'已登录')+'（离线）';
+  }
+}
+
+function syncSplashSwitch(){
+  const sw=document.getElementById('asSplash');
+  if(!sw) return;
+  const br=nativeApp();
+  let on=true;
+  try{ if(br && typeof br.getSplashEnabled==='function') on=!!br.getSplashEnabled(); }catch(e){}
+  sw.checked=on;
+}
+
+function getLocalOfflineMeta(){
+  try{
+    const m=JSON.parse(localStorage.getItem(OFFLINE_META_KEY)||'null');
+    if(m && typeof m.count==='number') return m;
+  }catch(e){}
+  return null;
+}
+
+/* 打开设置时自动向服务器比对离线包版本 */
+async function checkOfflineUpdate(){
+  const meta=document.getElementById('asOfflineMeta');
+  const btn=document.getElementById('asOfflineBtn');
+  if(!meta || !btn) return;
+  const local=getLocalOfflineMeta();
+  if(local){
+    const kb=Math.max(1, Math.round((local.size||0)/1024));
+    meta.textContent='本地：'+local.count+' 辆 · '+kb+'KB · 更新于 '+(local.generatedAt||local.savedAt||'');
+  } else {
+    meta.textContent='未下载，正在检查服务器…';
+  }
+  if(!getUserToken()){ meta.textContent='请先登录后下载'; return; }
+  try{
+    const r=await fetch(API+'/api/app/offline-package/meta',{headers:{'x-user-token':getUserToken()},cache:'no-store',signal:(typeof AbortController!=='undefined'?new AbortController().signal:undefined)});
+    const j=await r.json();
+    if(!j||!j.success||!j.data) throw new Error((j&&j.message)||'bad');
+    const srv=j.data;
+    if(!local){
+      meta.textContent='检测到服务器有最新数据（'+srv.count+' 辆），尚未下载';
+      btn.textContent='立即下载';
+      return;
+    }
+    if(local.version && srv.version && local.version===srv.version){
+      meta.textContent='当前数据为最新数据 · '+local.count+' 辆 · 更新于 '+(local.generatedAt||local.savedAt||'');
+      btn.textContent='重新下载';
+    } else {
+      meta.textContent='检测到有最新数据（服务器 '+srv.count+' 辆 · '+srv.generatedAt+'），本地 '+local.count+' 辆';
+      btn.textContent='立即更新';
+    }
+  }catch(e){
+    if(!local) meta.textContent='无法连接服务器，请检查网络';
+    // 有本地数据时保留本地信息展示，不覆盖
+  }
+}
+
+/* 清除缓存：清 WebView 缓存 + 页面缓存，保留登录 token */
+async function clearAppCache(){
+  try{
+    const br=nativeApp();
+    if(br && typeof br.clearCache==='function') br.clearCache();
+    if(window.caches && caches.keys){
+      const keys=await caches.keys();
+      await Promise.all(keys.map(k=>caches.delete(k)));
+    }
+    try{ sessionStorage.clear(); }catch(e){}
+    settingsToast('缓存已清除，登录状态已保留');
+  }catch(e){ settingsToast('清除失败，请重试'); }
+}
+
+/* 离线包：下载车辆基础信息到本机 */
+async function downloadOfflinePackage(){
+  const btn=document.getElementById('asOfflineBtn');
+  const prog=document.getElementById('asOfflineProg');
+  const bar=document.getElementById('asOfflineBar');
+  const meta=document.getElementById('asOfflineMeta');
+  if(!getUserToken()){ settingsToast('请先登录'); return; }
+  btn.disabled=true; btn.textContent='下载中…';
+  prog.classList.add('show'); bar.style.width='15%';
+  try{
+    const r=await fetch(API+'/api/app/offline-package',{headers:{'x-user-token':getUserToken()},cache:'no-store'});
+    bar.style.width='70%';
+    const j=await r.json();
+    if(!r.ok || !j.success) throw new Error((j&&j.message)||('HTTP '+r.status));
+    const text=JSON.stringify(j.data);
+    localStorage.setItem(OFFLINE_PKG_KEY,text);
+    localStorage.setItem(OFFLINE_META_KEY,JSON.stringify({
+      count:j.data.count||0, generatedAt:j.data.generatedAt||'', version:j.data.version||'',
+      size:text.length, savedAt:new Date().toLocaleString()
+    }));
+    bar.style.width='100%';
+    const kb=Math.max(1, Math.round(text.length/1024));
+    if(meta) meta.textContent='当前数据为最新数据 · '+(j.data.count||0)+' 辆 · '+kb+'KB · 更新于 '+(j.data.generatedAt||'');
+    settingsToast('下载完成，当前数据为最新数据');
+  }catch(e){
+    if(meta) meta.textContent='下载失败：'+(e.message||'网络异常');
+    settingsToast('下载失败，请检查网络');
+  }finally{
+    btn.disabled=false; btn.textContent='重新下载';
+    setTimeout(()=>{ prog.classList.remove('show'); bar.style.width='0'; }, 800);
+  }
+}
+
+/* ===== 设置内修改密码 ===== */
+function openPwdModal(){
+  ensureSettingsUI();
+  const m=document.getElementById('asPwdMask'); if(!m) return;
+  ['asPwdOld','asPwdNew','asPwdNew2'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  const err=document.getElementById('asPwdErr'); if(err) err.textContent='';
+  m.classList.add('show');
+}
+function closePwdModal(){
+  const m=document.getElementById('asPwdMask'); if(m) m.classList.remove('show');
+}
+async function submitPwdModal(){
+  const oldP=(document.getElementById('asPwdOld')||{}).value||'';
+  const newP=(document.getElementById('asPwdNew')||{}).value||'';
+  const newP2=(document.getElementById('asPwdNew2')||{}).value||'';
+  const err=document.getElementById('asPwdErr');
+  const btn=document.getElementById('asPwdOk');
+  const setErr=m=>{ if(err) err.textContent=m; };
+  if(!oldP||!newP){ setErr('请填写当前密码和新密码'); return; }
+  if(newP.length<6){ setErr('新密码至少 6 位'); return; }
+  if(newP!==newP2){ setErr('两次输入的新密码不一致'); return; }
+  setErr('');
+  if(btn){ btn.disabled=true; btn.textContent='修改中…'; }
+  try{
+    const r=await fetch(API+'/api/auth/change-password',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-user-token':getUserToken()},
+      body:JSON.stringify({oldPassword:oldP,newPassword:newP})
+    });
+    const j=await r.json();
+    if(!j||!j.success) throw new Error((j&&j.message)||'修改失败');
+    closePwdModal();
+    settingsToast('密码已修改，请重新登录');
+    setTimeout(()=>goLogout(), 900);
+  }catch(e){
+    setErr(e.message||'修改失败');
+  }finally{
+    if(btn){ btn.disabled=false; btn.textContent='确定修改'; }
+  }
+}
+
+/* 本地查询车辆（离线包命中返回车辆对象，未命中返回 null） */
+function offlineFindVehicle(plateNo){
+  try{
+    const raw=localStorage.getItem(OFFLINE_PKG_KEY); if(!raw) return null;
+    const pkg=JSON.parse(raw); const list=(pkg&&pkg.vehicles)||[];
+    const key=String(plateNo||'').toUpperCase().replace(/\s/g,'');
+    for(let i=0;i<list.length;i++){
+      const v=list[i];
+      if(String(v.plateNo||'').toUpperCase().replace(/\s/g,'')===key) return v;
+    }
+  }catch(e){}
+  return null;
+}
+
+function settingsToast(msg){
+  let t=document.getElementById('asToast');
+  if(!t){ t=document.createElement('div'); t.id='asToast'; t.className='as-toast'; document.body.appendChild(t); }
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._timer); t._timer=setTimeout(()=>t.classList.remove('show'), 1800);
 }

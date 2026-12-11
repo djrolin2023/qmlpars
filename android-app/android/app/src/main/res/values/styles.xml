@@ -18,6 +18,9 @@
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <!-- 启动窗口背景：避免 WebView 首帧前出现白屏 -->
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/splash_bg</item>
     </style>
 
     <!-- 沉浸式全屏主题（隐藏状态栏/导航栏） -->
@@ -26,5 +29,7 @@
         <item name="windowNoTitle">true</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:background">@drawable/splash</item>
+        <!-- 关键：android:background 对窗口无效，必须用 windowBackground 才能在启动阶段画出开屏图 -->
+        <item name="android:windowBackground">@drawable/splash</item>
     </style>
 </resources>

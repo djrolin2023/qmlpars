@@ -204,7 +204,7 @@ function initBackup() {
     const pwdEl = document.getElementById('bk-pwd');
     pwdEl.value = '';
     const warn = document.getElementById('bk-confirm-warn');
-    warn.innerHTML = '将打包：数据备份(.bin) + 全部上传图片（车辆照片 + 识别抓拍快照）。<br>请设置迁移包密码（可选）。<br><strong>若设置密码，zip 将使用密码加密；忘记密码无法解包。</strong><br>新机用 install.sh 部署系统后，将 zip 内图片与 backup.bin 拷回即可完成迁移。';
+    warn.innerHTML = '将打包：数据备份(.bin) + 全部上传图片（车辆照片 + 识别抓拍快照）。<br><strong>设置密码后还会额外包含 .env 配置文件（OCR 密钥等），可用于整机迁移；不设密码则仅含数据与图片。</strong><br>密码请妥善保管，忘记后无法解包。<br>新机执行 install.sh 时，把本 zip 放到 install.sh 同目录，安装时会自动导入。';
     openModal('bk-confirm-modal');
     document.getElementById('bk-confirm-ok').onclick = () => createBackup(pwdEl.value, 'migrate');
   });

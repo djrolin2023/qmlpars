@@ -25,6 +25,13 @@ module.exports = function (ctx) {
       for (const f of [DB_PATH, DB_PATH + '-shm', DB_PATH + '-wal']) {
         if (fs.existsSync(f)) fs.copyFileSync(f, path.join(dest, path.basename(f)))
       }
+      // 只保留最近 5 份升级快照，避免长期占用磁盘
+      try {
+        const dirs = fs.readdirSync(BACKUP_DIR).filter(d => /^auto-/.test(d)).sort()
+        while (dirs.length > 5) {
+          fs.rmSync(path.join(BACKUP_DIR, dirs.shift()), { recursive: true, force: true })
+        }
+      } catch (_) {}
       console.log('[qmlpars] 升级前自动快照已生成: ' + dest)
     } catch (e) {
       console.error('[qmlpars] 升级前自动快照失败（不阻断升级）:', e.message)
@@ -165,8 +172,13 @@ module.exports = function (ctx) {
         }
       } catch (e) { /* 无改动或 stash 失败，继续 */ }
 
-      // 2) 拉取远端
-      runGit(['pull', remote, BRANCH], 120000)
+      // 2) 拉取远端；失败时恢复本地改动，避免改动被留在 stash 中
+      try {
+        runGit(['pull', remote, BRANCH], 120000)
+      } catch (e) {
+        if (stashed) { try { runGit(['stash', 'pop'], 30000) } catch (_) {} }
+        throw new Error('拉取远端失败，已恢复本地改动：' + e.message)
+      }
 
       // 3) 恢复本地改动（冲突则保留 stash 并提示人工处理）
       if (stashed) {
@@ -176,8 +188,8 @@ module.exports = function (ctx) {
           // 冲突：保留 stash，避免覆盖远端更新；记录提示
           return res.json({
             success: true,
-            message: '代码已更新，但本地改动与更新存在冲突，已保留在 git stash 中，请手动处理（git stash pop）后重启。',
-            restarted: true
+            message: '代码已更新，但本地改动与更新存在冲突，已保留在 git stash 中，请手动处理（git stash pop）后重启服务。',
+            restarted: false
           })
         }
       }

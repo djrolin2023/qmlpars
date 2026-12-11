@@ -4,6 +4,7 @@ let vState = { page: 1, pageSize: 10, total: 0, keyword: '' };
 let editingId = null;      // null=新增
 let photoUrl = '';         // 已上传照片 URL
 let selectedIds = new Set();
+let canManageVehicles = true; // 普通用户(role=user)只能新增，隐藏编辑/删除入口
 let depTags = [];          // 当前车辆所属部门标签（可多个）
 const PLATE_RE = /^[\u4e00-\u9fa5][A-Za-z0-9]{5,8}$/;
 
@@ -30,17 +31,6 @@ function esc(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
-// 给图片 URL 追加 token，避免 <img> 请求 /uploads/* 或 /api/vehicles/:id/photo 因无令牌而 401 破图
-function withToken(url) {
-  if (!url) return url;
-  if (/[?&]token=/.test(url)) return url;
-  // H5 普通用户可能只有 user token，优先 admin token，缺失时回退 user token
-  const token = getToken() || getUserToken();
-  if (!token) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return url + sep + 'token=' + encodeURIComponent(token);
-}
-
 // 前端压缩图片：用于 OCR 识别，避免直接上传手机原图（通常 2-4MB）导致上传慢、云识别慢。
 function compressImage(file, opts) {
   opts = opts || {};
@@ -330,9 +320,27 @@ function formatValidCell(v) {
   return '<div>' + base + '</div><div class="valid-left" style="color:' + leftColor + '">' + leftTxt + '</div>';
 }
 
+// 按后端角色控制可管理范围：普通用户可新增/查看，编辑与删除仅管理员/普通管理员
+async function loadRoleUi() {
+  let role = getUserRole();
+  try {
+    const r = await api('/api/auth/me', { noLogout: true });
+    if (r && r.data && r.data.role) role = r.data.role;
+  } catch (_) {}
+  canManageVehicles = (role === 'admin' || role === 'manager');
+  if (!canManageVehicles) {
+    ['detail-edit', 'detail-del'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+  }
+  updateSelCount();
+}
+
 function initVehicles() {
   loadPlateAreas();
   loadVehicles();
+  loadRoleUi();
 
   const plateInput = document.getElementById('f-plate');
   if (plateInput) {
@@ -418,15 +426,7 @@ function plateType(plate) {
   if (/^[A-Z][0-9]{4,}[A-Z]?$/.test(body)) return 'yellow';
   return 'blue';
 }
-// 渲染为真实车牌外观（省份+字母+分隔+余下）
-function plateHtml(plate) {
-  const p = String(plate || '').trim().toUpperCase().replace(/·/g, '');
-  const prov = p.charAt(0), letter = p.charAt(1), rest = p.slice(2);
-  const sep = plateType(plate) === 'green'
-    ? '<span class="ev-mark"><img src="/static/images/ev-plate-mark.png" alt="新能源"></span>'
-    : '<span class="prov"></span>';
-  return '<span class="plate-no ' + plateType(plate) + '">' + prov + letter + sep + rest + '</span>';
-}
+// 渲染为真实车牌外观：统一使用 common.js 的 plateHtml（已做 HTML 转义，避免存储型 XSS）
 // 归属地：复用车牌映射（plateAreas[省份] = {province, cities}）
 function plateArea(plate) {
   const p = String(plate || '').toUpperCase().replace(/·/g, '');
@@ -691,7 +691,7 @@ function toggleSelect(id, checked) {
 function updateSelCount() {
   document.getElementById('sel-count').textContent = selectedIds.size ? `已选 ${selectedIds.size} 辆` : '';
   const batchBtn = document.getElementById('batch-del-btn');
-  batchBtn.style.display = selectedIds.size > 0 ? '' : 'none';
+  batchBtn.style.display = (selectedIds.size > 0 && canManageVehicles) ? '' : 'none';
   const allCb = document.getElementById('check-all');
   const boxes = document.querySelectorAll('#list input.row-check');
   if (allCb) allCb.checked = boxes.length > 0 && [...boxes].every(b => b.checked);
@@ -730,7 +730,7 @@ function openDetail(id) {
   const sep = plateType(v.plateNo) === 'green'
     ? '<span class="ev-mark"><img src="/static/images/ev-plate-mark.png" alt="新能源"></span>'
     : '<span class="prov"></span>';
-  el.innerHTML = pp.charAt(0) + pp.charAt(1) + sep + pp.slice(2);
+  el.innerHTML = esc(pp.charAt(0)) + esc(pp.charAt(1)) + sep + esc(pp.slice(2));
   document.getElementById('dSub').textContent = plateArea(v.plateNo).replace(/^归属地：/, '');
   document.getElementById('dOwner').textContent = v.owner || '-';
   document.getElementById('dPhone').textContent = v.phone || '-';

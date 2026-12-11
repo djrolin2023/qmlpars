@@ -44,7 +44,16 @@ EOF
   exit 0
 fi
 
-# 确保 pm2 守护在运行并启动本项目
-"$PM2_BIN" start index.js --name qmlpars --cwd "$APP_DIR" || "$PM2_BIN" restart qmlpars
-"$PM2_BIN" save
+# 已在运行则直接跳过：群晖计划任务每 5 分钟执行本脚本，不应反复重启服务；
+# 也避免 pm2 守护异常时 `pm2 start` 永久挂起导致任务卡死、服务无人拉起（2026-12-10 中断原因）
+if timeout 15 "$PM2_BIN" describe qmlpars 2>/dev/null | grep -q "online"; then
+  echo "qmlpars 已在运行，跳过启动"
+  exit 0
+fi
+
+# 守护可能处于残留/无响应状态，先清理再拉起，避免 pm2 CLI 卡住
+timeout 20 "$PM2_BIN" kill >/dev/null 2>&1 || true
+sleep 1
+timeout 60 "$PM2_BIN" start index.js --name qmlpars --cwd "$APP_DIR"
+timeout 20 "$PM2_BIN" save
 echo "qmlpars 已在 pm2 中运行 (PM2_HOME=$PM2_HOME)"

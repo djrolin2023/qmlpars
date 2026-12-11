@@ -53,6 +53,29 @@ fs.mkdirSync(uploadDir, { recursive: true })
 // 识别抓拍存储目录（独立于车辆照片 uploads：识别成功的帧保留作证据，失败删除）
 const SNAP_DIR = path.join(uploadDir, 'snapshots')
 fs.mkdirSync(SNAP_DIR, { recursive: true })
+// 清理未被任何识别日志引用的抓拍图（去重命中/异常中断会遗留文件），避免磁盘无限增长。
+// 仅删除 1 小时前的文件，避免误删“刚移动完、日志尚未写入”的正常抓拍。
+function cleanupOrphanSnapshots() {
+  try {
+    const rows = db.prepare("SELECT image FROM recognition_logs WHERE image LIKE '%/uploads/snapshots/%'").all()
+    const keep = new Set(rows.map(r => path.basename(r.image)))
+    const now = Date.now()
+    let removed = 0
+    for (const f of fs.readdirSync(SNAP_DIR)) {
+      if (keep.has(f)) continue
+      const fp = path.join(SNAP_DIR, f)
+      try {
+        const st = fs.statSync(fp)
+        if (!st.isFile() || now - st.mtimeMs < 3600000) continue
+        fs.unlinkSync(fp)
+        removed++
+      } catch (_) {}
+    }
+    if (removed) console.log(`[qmlpars] 已清理无引用抓拍图 ${removed} 个`)
+  } catch (e) {
+    console.log('[qmlpars] 抓拍清理跳过:', e.message)
+  }
+}
 // 抓拍快照含人脸/车牌隐私信息，必须鉴权（同时支持 ?token= 便于前端 <img> 展示）
 // 注意：必须在通配路由 /uploads/* 之前注册，否则会被通配短路、本路由永不生效
 app.get('/uploads/snapshots/:file', authMiddleware, (req, res) => {
@@ -101,11 +124,21 @@ function genToken() { return crypto.randomBytes(24).toString('hex') }
 // 例外：/api/admin/me、/api/admin/logout、/api/admin/change-password 供本人使用；
 //       /api/admin/vehicles 的 POST（新增）允许普通用户，编辑在路由内单独校验。
 const ADMIN_USER_ALLOW = new Set(['/api/admin/me', '/api/admin/logout', '/api/admin/change-password'])
+// 普通用户（role=user）可用的后台接口：H5 车辆管理页需要列表/查重/照片上传/批量新增。
+// 编辑、删除车辆仍要求 manager 及以上（见路由内校验与 roleGate）。
+function isUserAllowedPath(req) {
+  const p = req.path
+  if (ADMIN_USER_ALLOW.has(p)) return true
+  if (p === '/api/admin/vehicles') return req.method === 'GET' || req.method === 'POST'
+  if (p === '/api/admin/vehicles/check') return req.method === 'GET'
+  if (p === '/api/admin/vehicles/photo') return req.method === 'POST'
+  if (p === '/api/admin/vehicles/batch-create') return req.method === 'POST'
+  if (p === '/api/admin/vehicles/departments') return req.method === 'GET'
+  return false
+}
 function enforceAdminRole(req, res, admin) {
   if (!req.path.startsWith('/api/admin/')) return false
-  if (ADMIN_USER_ALLOW.has(req.path)) return false
-  if (req.path === '/api/admin/vehicles' && req.method === 'POST') return false
-  if (req.path === '/api/admin/vehicles/departments' && req.method === 'GET') return false
+  if (isUserAllowedPath(req)) return false
   if (admin.role !== 'admin' && admin.role !== 'manager') {
     res.status(403).json({ success: false, message: '权限不足：该操作需要管理员权限' })
     return true
@@ -371,6 +404,25 @@ try {
 } catch (e) {
   console.log('[qmlpars] 启动清理跳过:', e.message)
 }
+
+// 启动时清理一次孤儿抓拍，之后每 6 小时一次（unref 不阻止进程退出）
+try { cleanupOrphanSnapshots() } catch (e) {}
+{
+  const snapTimer = setInterval(cleanupOrphanSnapshots, 6 * 3600 * 1000)
+  if (snapTimer.unref) snapTimer.unref()
+}
+
+// 统一 JSON 错误兜底：multer 错误 / 同步异常 / 手动 next(err) 都返回 JSON，
+// 避免前端拿到 HTML 错误页导致 res.json() 解析失败。
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err)
+  const msg = err && err.code === 'LIMIT_FILE_SIZE'
+    ? '文件过大，超出上传限制'
+    : (err && err.message) || '服务器内部错误'
+  const code = (err && (err.statusCode || err.status)) || 500
+  console.error('[qmlpars] 请求处理失败:', req.method, req.originalUrl, '-', msg)
+  res.status(code >= 400 && code < 600 ? code : 500).json({ success: false, message: msg })
+})
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[qmlpars] 服务已启动: http://0.0.0.0:${PORT} (IPv4)`)

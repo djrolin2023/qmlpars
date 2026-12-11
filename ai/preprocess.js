@@ -14,12 +14,13 @@ function parseCrop(str) {
 
 async function preprocessForOcr(filePath, config, maxEdge = 1600, quality = 82) {
   try {
-    // 先按 EXIF 方向矫正再取尺寸，否则带方向的图片裁剪区域会错位（下方裁成侧边）
-    const oriented = sharp(filePath).rotate()
-    const meta = await oriented.metadata()
-    const w = meta.width || 0
-    const h = meta.height || 0
-    let pipeline = oriented.clone()
+    // sharp 的 metadata() 不会应用 EXIF 旋转，方向 5-8 时需交换宽高，
+    // 与下面 rotate() 自动矫正后的画面保持一致，否则竖拍图的裁剪区域会错位
+    const meta = await sharp(filePath).metadata()
+    let w = meta.width || 0
+    let h = meta.height || 0
+    if (meta.orientation >= 5 && meta.orientation <= 8) { const t = w; w = h; h = t }
+    let pipeline = sharp(filePath).rotate()
 
     const crop = parseCrop(config && config.AI_PREPROCESS_CROP)
     if (crop && w > 0 && h > 0) {

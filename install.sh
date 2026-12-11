@@ -8,9 +8,13 @@
 #   或
 #   wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
 # 可覆盖环境变量：
-#   QMLPARS_PKG_URL   tar 包地址(不含文件名)，默认取 Gitee Release / GitHub
+#   QMLPARS_PKG_URL   自定义源码/安装包地址；不含文件名时自动追加 qmlpars.tar.gz，
+#                     默认取 Gitee / GitHub 的 main 分支源码归档
 #   QMLPARS_PKG_NAME   tar 包文件名，默认 qmlpars.tar.gz
 #   QMLPARS_HOME      安装目录，默认 /wwwroot/qmlpars
+#   QMLPARS_INSTALL_MODE       auto（默认）/ fresh（全新安装）/ migrate（导入迁移包）
+#   QMLPARS_MIGRATE_ZIP       迁移包路径；默认自动扫描脚本目录下 qmlpars-migrate-*.zip
+#   QMLPARS_BACKUP_PASSWORD   迁移包密码；非交互安装时通过它传入，交互安装会提示输入
 # ============================================================
 set -e
 
@@ -92,6 +96,24 @@ tui_password() {
   REPLY="$( $TUI_BIN --title "乾明车牌识别" --passwordbox "$prompt" 10 70 3>&1 1>&2 2>&3 )" || REPLY=""
 }
 
+# 是否确认框：tui_yesno <prompt> [yes|no]，第二个参数为默认选项
+tui_yesno() {
+  local prompt="$1" def="${2:-yes}" ans hint="[Y/n]"
+  if [ -n "$TUI_BIN" ]; then
+    if [ "$def" = "no" ]; then
+      $TUI_BIN --title "乾明车牌识别" --defaultno --yesno "$prompt" 12 70 3>&1 1>&2 2>&3
+    else
+      $TUI_BIN --title "乾明车牌识别" --yesno "$prompt" 12 70 3>&1 1>&2 2>&3
+    fi
+    return $?
+  fi
+  [ "$def" = "no" ] && hint="[y/N]"
+  printf '%s %s： ' "$prompt" "$hint"
+  read -r ans
+  ans="${ans:-$def}"
+  case "$ans" in n|N|no|NO|否) return 1 ;; *) return 0 ;; esac
+}
+
 # 阶段进度条（只对 whiptail 有效；无 TUI 时退化为 printf，零回归）
 tui_gauge_begin() {
   [ -z "$TUI_BIN" ] && { echo; return; }
@@ -145,6 +167,62 @@ PKG_NAME="${QMLPARS_PKG_NAME:-qmlpars.tar.gz}"
 DATA_MODE="${QMLPARS_DATA_MODE:-0}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+# 迁移包：优先取 QMLPARS_MIGRATE_ZIP，否则自动扫描脚本目录下最新的 qmlpars-migrate-*.zip
+# （后台「备份与恢复 -> 打包迁移」生成的 zip，内含 data/backup.bin + uploads/）
+MIGRATE_ZIP="${QMLPARS_MIGRATE_ZIP:-}"
+MIGRATE_EXPLICIT=0
+if [ -z "$MIGRATE_ZIP" ]; then
+  MIGRATE_ZIP="$(ls -1t "$SCRIPT_DIR"/qmlpars-migrate-*.zip 2>/dev/null | head -n 1 || true)"
+fi
+if [ -n "$MIGRATE_ZIP" ] && [ ! -f "$MIGRATE_ZIP" ]; then
+  case "$MIGRATE_ZIP" in
+    /*) ;;
+    *) MIGRATE_ZIP="$SCRIPT_DIR/$MIGRATE_ZIP" ;;
+  esac
+fi
+
+# 导入迁移包（数据库 + 上传图片）。失败返回 1，由调用方决定是否中止安装。
+import_migration_package() {
+  local zip="$1" pwd="${QMLPARS_BACKUP_PASSWORD:-}" out="" tries=0
+  if ! command -v unzip >/dev/null 2>&1; then
+    echo "==> 安装 unzip（导入迁移包需要）..."
+    $PKG_INSTALL unzip >/dev/null 2>&1 || true
+    if ! command -v unzip >/dev/null 2>&1; then
+      echo "!! 缺少 unzip 命令，无法导入迁移包（群晖可通过 Entware 安装）"
+      return 1
+    fi
+  fi
+  if [ ! -f "$SRC_DIR/scripts/import-backup.js" ]; then
+    echo "!! 当前源码缺少 scripts/import-backup.js（源码包过旧），无法导入迁移包"
+    echo "   请重新拉取最新源码，或手动把该文件放到 scripts/ 目录"
+    return 1
+  fi
+  while true; do
+    local rc=0
+    local -a cmd=(--zip "$zip" --src "$SRC_DIR")
+    if [ -n "$pwd" ]; then cmd+=(--password "$pwd"); fi
+    out="$("$NODE_BIN" --no-warnings "$SRC_DIR/scripts/import-backup.js" "${cmd[@]}" 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "$out"
+      return 0
+    fi
+    echo "$out"
+    # 非交互模式只用 QMLPARS_BACKUP_PASSWORD；交互模式在密码错误时最多再给 3 次机会
+    if [ "$NON_INTERACTIVE" = "1" ] || ! echo "$out" | grep -q "密码"; then
+      return 1
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -gt 3 ]; then
+      return 1
+    fi
+    tui_password "迁移包已加密，请输入备份密码："
+    pwd="$REPLY"
+    if [ -z "$pwd" ]; then
+      return 1
+    fi
+  done
+}
+
 # ---------- 系统信息收集与包管理器适配（参考 linuxmirrors 思路） ----------
 SYSTEM_NAME=""
 PKG_MGR=""
@@ -152,6 +230,19 @@ PKG_UPDATE=""
 PKG_INSTALL=""
 
 collect_system_info() {
+  # Synology DSM：没有 /etc/os-release，也没有 apt/yum；依赖需用套件中心/Entware 预装
+  if [ -f /etc/synoinfo.conf ] || { [ -f /etc/VERSION ] && grep -qi "synology" /etc/VERSION 2>/dev/null; }; then
+    local dsm_ver=""
+    if [ -f /etc/VERSION ]; then
+      dsm_ver="$(grep -E '^productversion=' /etc/VERSION 2>/dev/null | head -1 | cut -d= -f2 | tr -d '"')"
+    fi
+    SYSTEM_NAME="Synology DSM ${dsm_ver}"
+    PKG_MGR="synology"
+    # 无系统包管理器：把安装/更新命令置为 true，缺依赖由各阶段显式检查并给出提示
+    PKG_UPDATE="true"
+    PKG_INSTALL="true"
+    return 0
+  fi
   if [ -f /etc/os-release ]; then
     . /etc/os-release
     SYSTEM_NAME="${PRETTY_NAME:-$NAME}"
@@ -334,6 +425,9 @@ install_android_chain() {
   fi
   if [ "$NEED_JDK17" = "1" ]; then
     echo "==> 安装 JDK（Android Gradle 支持 17/21）..."
+    if [ "$PKG_MGR" = "synology" ]; then
+      echo "WARN: Synology DSM 无法自动安装 JDK；请用套件中心/Entware 安装 JDK 17，并确保 java 在 PATH 中"
+    else
     case "$PKG_MGR" in
       apt)
         apt-get update >/dev/null 2>&1 || true
@@ -351,6 +445,7 @@ install_android_chain() {
       zypper) $PKG_INSTALL java-17-openjdk-devel && echo "JDK 安装完成" || echo "WARN: JDK 安装失败，请手动安装" ;;
       *) echo "WARN: 未知包管理器，请手动安装 JDK17" ;;
     esac
+    fi
   fi
   if [ -z "$JAVA_HOME" ] && command -v java >/dev/null 2>&1; then
     JAVA_BIN="$(readlink -f "$(command -v java)")"
@@ -512,6 +607,10 @@ echo "==> 包管理器：$PKG_MGR"
 
 # ---------- 1. 配置国内镜像源（清华 / 阿里云），加速依赖下载 ----------
 configure_mirror() {
+  if [ "$PKG_MGR" = "synology" ]; then
+    echo "    （Synology DSM 不使用系统包管理器，跳过换源）"
+    return 0
+  fi
   echo "==> 配置国内软件源（清华 / 阿里云）..."
   case "$PKG_MGR" in
     apt)
@@ -621,6 +720,10 @@ ensure_git() {
     echo "git 已就绪: $(git --version 2>/dev/null | head -1)"
     return 0
   fi
+  if [ "$PKG_MGR" = "synology" ]; then
+    echo "WARN: Synology DSM 未检测到 git；请先在套件中心/Entware 安装 git，或把源码放到脚本同目录"
+    return 1
+  fi
   echo "==> 未检测到 git，尝试安装..."
   if [ "$PKG_INSTALL" = "apt-get install -y" ] || [ "$PKG_INSTALL" = "apt install -y" ]; then
     apt-get update >/dev/null 2>&1 || true
@@ -666,13 +769,26 @@ if [ ! -t 0 ]; then
   NON_INTERACTIVE=1
   echo
   echo "==> 检测到非交互终端，将使用默认配置（如需自定义请用 SSH 终端执行）"
-  HOME_DIR="/wwwroot/qmlpars"
+  HOME_DIR="${QMLPARS_HOME:-/wwwroot/qmlpars}"
   PORT="${OLD_PORT:-7081}"
   ADMIN_PWD="admin123456"
+  case "${QMLPARS_INSTALL_MODE:-auto}" in
+    fresh) MIGRATE_ZIP="" ;;
+    migrate)
+      if [ -z "$MIGRATE_ZIP" ]; then
+        echo "!! 已指定 QMLPARS_INSTALL_MODE=migrate，但未找到迁移包。"
+        echo "   请用 QMLPARS_MIGRATE_ZIP=<路径> 指定，或把 qmlpars-migrate-*.zip 放到脚本同目录。"
+        exit 1
+      fi
+      MIGRATE_EXPLICIT=1
+      ;;
+    auto|"") ;;
+    *) echo "!! QMLPARS_INSTALL_MODE 只能是 fresh / migrate / auto"; exit 1 ;;
+  esac
   echo "WARN: 非交互模式使用初始密码 admin123456，安装完成后请立即在后台修改"
 else
   echo
-  DEFAULT_HOME="/wwwroot/qmlpars"
+  DEFAULT_HOME="${QMLPARS_HOME:-/wwwroot/qmlpars}"
   tui_input "请输入安装目录" "$DEFAULT_HOME"
   HOME_DIR="${REPLY:-$DEFAULT_HOME}"
   echo "==> 安装目录：$HOME_DIR"
@@ -687,6 +803,61 @@ else
     PORT="${REPLY:-$PORT_DEF}"
   done
   echo "==> 内部监听端口：$PORT"
+
+  # 安装模式向导：全新使用 / 导入原服务器数据（迁移包）
+  case "${QMLPARS_INSTALL_MODE:-auto}" in
+    fresh)
+      MIGRATE_ZIP=""
+      echo "==> QMLPARS_INSTALL_MODE=fresh：按全新安装"
+      ;;
+    migrate)
+      if [ -z "$MIGRATE_ZIP" ]; then
+        echo "!! 已指定 QMLPARS_INSTALL_MODE=migrate，但未找到迁移包。"
+        echo "   请用 QMLPARS_MIGRATE_ZIP=<路径> 指定，或把 qmlpars-migrate-*.zip 放到脚本同目录。"
+        exit 1
+      fi
+      echo "==> QMLPARS_INSTALL_MODE=migrate：将导入 $MIGRATE_ZIP"
+      ;;
+    *)
+      if [ -n "$MIGRATE_ZIP" ]; then
+        if ! tui_yesno "检测到迁移包：$(basename "$MIGRATE_ZIP")
+
+是否导入原服务器的数据（数据库 + 上传图片）？
+选择“否”将按全新系统安装。"; then
+          MIGRATE_ZIP=""
+          echo "==> 已选择全新使用，忽略迁移包"
+        else
+          MIGRATE_EXPLICIT=1
+        fi
+      elif tui_yesno "是否导入原服务器数据（迁移包）？
+
+选择“否”将按全新系统安装。" no; then
+        while true; do
+          tui_input "请输入迁移包路径（qmlpars-migrate-*.zip）" ""
+          MIGRATE_ZIP="$REPLY"
+          if [ -z "$MIGRATE_ZIP" ]; then
+            echo "==> 未输入路径，按全新安装继续"
+            break
+          fi
+          case "$MIGRATE_ZIP" in
+            /*) ;;
+            *) MIGRATE_ZIP="$(pwd)/$MIGRATE_ZIP" ;;
+          esac
+          if [ -f "$MIGRATE_ZIP" ]; then
+            MIGRATE_EXPLICIT=1
+            echo "==> 已选择导入迁移包：$MIGRATE_ZIP"
+            break
+          fi
+          echo "!! 文件不存在：$MIGRATE_ZIP"
+          if ! tui_yesno "是否重新输入迁移包路径？"; then
+            MIGRATE_ZIP=""
+            echo "==> 已取消导入，按全新安装继续"
+            break
+          fi
+        done
+      fi
+      ;;
+  esac
 
   # 交互式设置管理员初始密码（* 号回显；支持 whiptail/dialog 密码框）
   read_admin_password() {
@@ -751,28 +922,76 @@ elif [ -f "$SCRIPT_DIR/index.js" ]; then
   echo "==> 本目录已含源码，直接使用"
   SRC_DIR="$SCRIPT_DIR"
 else
-  # gitee 为主，github 为辅：依次尝试下载，任一成功即止
-  PKG_URL_GITEE="${QMLPARS_PKG_URL:-https://gitee.com/dj_rolin/qmlpars/releases/download/latest/$PKG_NAME}"
-  PKG_URL_GITHUB="https://github.com/djrolin2023/qmlpars/releases/latest/download/$PKG_NAME"
-  TMP_PKG="/tmp/$PKG_NAME"
+  # 源码获取顺序：自定义地址 -> Gitee main 源码归档 -> GitHub main 源码归档 -> git clone
+  # Release 包此前长期 404，改为直接下载仓库 archive（始终是最新 main 分支），
+  # Gitee/GitHub 归档包顶层带 qmlpars-main/，解压后会自动提升一层。
+  TMP_PKG="$(mktemp /tmp/qmlpars-src-XXXXXX.tar.gz)"
   DL_OK=0
-  for PKG_URL in "$PKG_URL_GITEE" "$PKG_URL_GITHUB"; do
-    echo "==> 尝试下载安装包： $PKG_URL"
+  DL_URLS=()
+  if [ -n "${QMLPARS_PKG_URL:-}" ]; then
+    case "$QMLPARS_PKG_URL" in
+      *.tar.gz|*.tgz) DL_URLS+=("$QMLPARS_PKG_URL") ;;
+      */) DL_URLS+=("${QMLPARS_PKG_URL}${PKG_NAME}") ;;
+      *) DL_URLS+=("${QMLPARS_PKG_URL}/${PKG_NAME}") ;;
+    esac
+  fi
+  DL_URLS+=(
+    "https://gitee.com/dj_rolin/qmlpars/repository/archive/main.tar.gz"
+    "https://github.com/djrolin2023/qmlpars/archive/refs/heads/main.tar.gz"
+  )
+  for PKG_URL in "${DL_URLS[@]}"; do
+    echo "==> 尝试下载源码： $PKG_URL"
+    rm -f "$TMP_PKG"
     if command -v wget >/dev/null 2>&1; then
-      wget -q -O "$TMP_PKG" "$PKG_URL" && DL_OK=1 && break
+      if ! wget -q --timeout=30 --tries=1 -O "$TMP_PKG" "$PKG_URL"; then
+        echo "    !! 该源下载失败，尝试下一个源..."
+        continue
+      fi
     else
-      curl -fsSL -o "$TMP_PKG" "$PKG_URL" && DL_OK=1 && break
+      if ! curl -fsSL --max-time 180 -o "$TMP_PKG" "$PKG_URL"; then
+        echo "    !! 该源下载失败，尝试下一个源..."
+        continue
+      fi
     fi
-    echo "    !! 该源下载失败，尝试下一个源..."
+    # 校验：必须是可解压的 tar.gz 且包含 index.js，避免把 404 页面当成安装包
+    if tar tzf "$TMP_PKG" 2>/dev/null | grep -qE '(^|/)index\.js$'; then
+      DL_OK=1
+      break
+    fi
+    echo "    !! 下载内容不是有效源码包，尝试下一个源..."
   done
-  if [ "$DL_OK" -ne 1 ]; then
-    echo "!! 安装包（Release tar）下载失败，自动回退到 git clone 源码..."
+  if [ "$DL_OK" -eq 1 ]; then
+    safe_rm_home
+    mkdir -p "$HOME_DIR"
+    tar xzf "$TMP_PKG" -C "$HOME_DIR"
+    # 归档包带一层目录（如 qmlpars-main/）时，把内容提升到安装根目录
+    if [ ! -f "$HOME_DIR/index.js" ]; then
+      SRC_INNER="$(find "$HOME_DIR" -maxdepth 2 -name index.js -type f 2>/dev/null | head -n 1 || true)"
+      if [ -n "$SRC_INNER" ]; then
+        SRC_INNER="$(dirname "$SRC_INNER")"
+        if [ "$SRC_INNER" != "$HOME_DIR" ]; then
+          echo "==> 检测到归档目录 $(basename "$SRC_INNER")，自动提升到 $HOME_DIR"
+          ( shopt -s dotglob; mv "$SRC_INNER"/* "$HOME_DIR"/ )
+          rmdir "$SRC_INNER" 2>/dev/null || true
+        fi
+      fi
+    fi
+    if [ ! -f "$HOME_DIR/index.js" ]; then
+      echo "!! 源码包结构异常：未找到 index.js，安装中止"
+      rm -f "$TMP_PKG"
+      exit 1
+    fi
+    SRC_DIR="$HOME_DIR"
+    rm -f "$TMP_PKG"
+    echo "==> 源码下载并解压完成"
+  else
+    echo "!! 源码包下载失败，自动回退到 git clone 源码..."
     # 回退：直接从 Gitee / GitHub 克隆源码到安装目录（无需预打包 tar）
     GIT_OK=0
     safe_rm_home
     mkdir -p "$HOME_DIR"
-    # 依次尝试：gitee（国内快） -> github 代理加速（ghproxy） -> github 镜像（gitclone.com）
-    for GIT_URL in "https://gitee.com/dj_rolin/qmlpars.git" "https://ghproxy.com/https://github.com/djrolin2023/qmlpars.git" "https://gitclone.com/github.com/djrolin2023/qmlpars.git"; do
+    # 依次尝试：gitee（国内快） -> github 直连 -> github 镜像（gitclone.com）
+    for GIT_URL in "https://gitee.com/dj_rolin/qmlpars.git" "https://github.com/djrolin2023/qmlpars.git" "https://gitclone.com/github.com/djrolin2023/qmlpars.git"; do
       echo "==> 尝试 git clone 源码： $GIT_URL"
       if command -v git >/dev/null 2>&1; then
         if git clone --depth 1 "$GIT_URL" "$HOME_DIR" 2>/dev/null; then
@@ -787,17 +1006,11 @@ else
       echo "    !! 该源克隆失败，尝试下一个源..."
     done
     if [ "$GIT_OK" -ne 1 ]; then
-      echo "!! 安装包下载与 git clone 均失败（gitee / github 均不可达），请检查网络后重试。"
+      echo "!! 源码包下载与 git clone 均失败（gitee / github 均不可达），请检查网络后重试。"
       echo "   也可手动 clone 后进入目录执行： bash install.sh"
       exit 1
     fi
     echo "==> 已从源码仓库克隆成功，跳过 tar 解压"
-  else
-    safe_rm_home
-    mkdir -p "$HOME_DIR"
-    tar xzf "$TMP_PKG" -C "$HOME_DIR"
-    SRC_DIR="$HOME_DIR"
-    rm -f "$TMP_PKG"
   fi
 fi
 step_done "解压安装包到 $HOME_DIR"
@@ -807,7 +1020,7 @@ chmod 755 "$SRC_DIR" 2>/dev/null || true
 chmod 644 "$SRC_DIR/.env.example" 2>/dev/null || true
 # 确保运行时目录存在（git clone 的仓库不含 data/ uploads/）
 mkdir -p "$SRC_DIR/data" "$SRC_DIR/uploads/assets" 2>/dev/null || true
-chmod -R u+rwX,g+rX,o+rX "$SRC_DIR/data" "$SRC_DIR/uploads" "$SRC_DIR/uploads/assets" 2>/dev/null || true
+chmod -R u+rwX,g+rX "$SRC_DIR/data" "$SRC_DIR/uploads" "$SRC_DIR/uploads/assets" 2>/dev/null || true
 chmod -R u+rwX,g+rX,o+rX "$SRC_DIR"/*.js "$SRC_DIR"/*.json "$SRC_DIR"/start.sh "$SRC_DIR"/install.sh "$SRC_DIR"/qm 2>/dev/null || true
 
 # 生成 .env（若不存在则用 .env.example 复制）
@@ -843,6 +1056,12 @@ step_start "安装 Node.js（≥ 22.5，脚本内置 22.x 最新版）"
 need_node=0
 node_version_ok || need_node=1
 if [ "$need_node" -eq 1 ]; then
+  if [ "$PKG_MGR" = "synology" ]; then
+    echo "!! Synology DSM 未检测到 Node.js ≥ 22.5，脚本无法自动安装。"
+    echo "   请通过套件中心安装 Node.js，或使用 Entware 安装（必须是 22.5 及以上，"
+    echo "   项目使用内置 node:sqlite）；安装后执行 node -v 确认，再重新运行本脚本。"
+    exit 1
+  fi
   echo "==> 安装 Node.js 22 ..."
   case "$PKG_MGR" in
     apt)
@@ -939,6 +1158,27 @@ else
   echo "   WARN: PM2 安装失败；非 systemd 环境将无法使用 start.sh 启动"
 fi
 step_done "安装编译依赖与 npm 依赖"
+
+# 迁移包导入：全新安装自动导入；已有数据库时仅允许“显式选择导入”或 QMLPARS_MIGRATE_ZIP，避免误覆盖
+if [ -n "$MIGRATE_ZIP" ]; then
+  if [ -f "$SRC_DIR/data/vehicles.db" ] && [ -z "${QMLPARS_MIGRATE_ZIP:-}" ] && [ "${QMLPARS_INSTALL_MODE:-auto}" != "migrate" ] && [ "$MIGRATE_EXPLICIT" != "1" ]; then
+    echo "!! 检测到迁移包 $(basename "$MIGRATE_ZIP")，但安装目录已有数据库，已跳过自动导入。"
+    echo "   如确需用它覆盖数据，请显式指定：QMLPARS_MIGRATE_ZIP=$MIGRATE_ZIP bash install.sh"
+    MIGRATE_ZIP=""
+  fi
+fi
+if [ -n "$MIGRATE_ZIP" ]; then
+  echo "==> 检测到迁移包：$(basename "$MIGRATE_ZIP")"
+  if ! import_migration_package "$MIGRATE_ZIP"; then
+    echo "!! 迁移包导入失败，安装中止（服务尚未启动，避免以空数据运行）。"
+    echo "   请检查密码/文件完整性；加密包可用 QMLPARS_BACKUP_PASSWORD=<密码> 传入。"
+    echo "   或移走迁移包后重试全新安装。"
+    exit 1
+  fi
+  echo "==> 迁移数据已就位，首次启动后生效（管理员密码仍以本次设置为准）"
+else
+  echo "==> 未检测到迁移包，按全新安装继续"
+fi
 
 ###########################################################
 # 阶段 6/10：设置管理员密码（生成哈希写入 .env）

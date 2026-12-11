@@ -173,10 +173,19 @@ async function recognizeByAliyun(imageBase64, imageUrl, signal) {
   if (imageUrl) params.ImageURL = imageUrl
   else if (imageBase64) params.Image = imageBase64
 
-  const signed = aliyunSign(params, accessKeySecret)
+  const signed = aliyunSign(params, accessKeySecret, 'POST')
   params.Signature = signed
 
-  const res = await axios.get(endpoint, { params, timeout: 15000, signal })
+  // 必须用 POST + 表单体：压缩后的图片 base64 常达数百 KB，放 GET query 会超过网关 URL 长度限制
+  // （表现为 414 或签名校验失败）。body 与签名使用同一套 percentEncode，保证签名一致。
+  const formBody = Object.keys(params)
+    .map(k => percentEncode(k) + '=' + percentEncode(params[k]))
+    .join('&')
+  const res = await axios.post(endpoint, formBody, {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    timeout: 15000,
+    signal
+  })
   const plates = res.data && res.data.Data && res.data.Data.Plates
   if (!plates || !plates.length || !plates[0].PlateNumber) {
     throw new Error('阿里云未识别到车牌')
@@ -190,12 +199,12 @@ async function recognizeByAliyun(imageBase64, imageUrl, signal) {
 }
 
 // 阿里云 RPC 签名（HMAC-SHA1 + Base64），参考官方公共参数签名规范
-function aliyunSign(params, accessKeySecret) {
+function aliyunSign(params, accessKeySecret, method = 'GET') {
   const sorted = Object.keys(params).sort()
   const canonical = sorted.map(k => {
     return `${percentEncode(k)}=${percentEncode(params[k])}`
   }).join('&')
-  const stringToSign = `GET&${percentEncode('/')}&${percentEncode(canonical)}`
+  const stringToSign = `${method}&${percentEncode('/')}&${percentEncode(canonical)}`
   const hmac = crypto.createHmac('sha1', accessKeySecret + '&')
   hmac.update(stringToSign, 'utf8')
   return hmac.digest('base64')

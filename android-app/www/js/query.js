@@ -16,5 +16,14 @@ async function queryPlate(){
       showResult(fullPlate,j.data);
     }
     else showResult(plate, { vehicle:null, isInternal:false, notFoundText:'【'+esc(plate)+'】暂无数据<br>请联系管理人员确认是否报备该车辆' });
-  }catch(e){ err.textContent='查询失败：'+e.message; }
+  }catch(e){
+    // 网络异常时用离线包兜底查询（离线包由「设置 → 离线数据包」下载）
+    const local = (typeof offlineFindVehicle==='function') ? offlineFindVehicle(plate) : null;
+    if(local){
+      showResult(local.plateNo||plate, { vehicle: local, isInternal: true });
+      err.textContent='网络异常，已使用离线数据查询结果';
+      return;
+    }
+    err.textContent='查询失败：'+e.message;
+  }
 }

@@ -45,7 +45,8 @@
 │   ├── upgrade.js        # 在线升级（git pull + 重启）
 │   └── buildapp.js       # 安卓 APP 打包
 ├── web/                  # 前端页面
-│   ├── cpsb/             # 识别端（index.html + js/css）
+│   ├── h5/               # 识别端 H5（对外路径 /cpsb）
+│   ├── Android/          # 安卓 APP 页面源（buildapp.js 打包时复制）
 │   ├── admin/            # 管理后台
 │   └── index.html        # 入口引导页
 ├── static/               # 全局静态资源（images、sound、favicon、logo）
@@ -68,10 +69,14 @@
 bash install.sh
 ```
 
-`install.sh` 负责安装依赖、初始化数据库、设置管理员密码并启动服务。脚本**不再询问域名，也不配置 nginx / HTTPS 证书**，因此 Debian、Ubuntu、CentOS、群晖、容器等环境都能安装，不会因 certbot、域名解析或 80 端口不可用而中断。
+`install.sh` 负责下载源码、安装依赖、初始化数据库、设置管理员密码并启动服务。脚本**不再询问域名，也不配置 nginx / HTTPS 证书**，支持 Debian、Ubuntu、CentOS 等标准发行版；群晖 DSM 也可执行，但需先自行安装 Node.js ≥ 22.5（缺失依赖会给出提示）。
 
-- 交互安装：引导设置安装目录、内部端口、管理员密码。
-- 非交互安装：使用默认端口 `7081` 和默认密码 `admin123456`，安装结束会显示并提示立即修改。
+- 交互安装：先选择「全新使用 / 导入原数据」，再设置安装目录（可用 `QMLPARS_HOME` 预设）、内部端口、管理员密码。
+- 非交互安装：使用默认端口 `7081` 和默认密码 `admin123456`；可用 `QMLPARS_INSTALL_MODE=fresh|migrate` 指定安装模式。
+- 迁移旧服务器：把后台「备份与恢复 → 打包迁移」生成的 `qmlpars-migrate-*.zip` 放到 `install.sh` 同目录，
+  脚本会自动导入数据库与上传图片；加密包会提示输入密码（非交互安装用 `QMLPARS_BACKUP_PASSWORD` 传入）。
+  设置密码时迁移包还会包含 `.env`（OCR 密钥等配置），安装时自动合并，保留新机的端口与管理员密码。
+- 源码获取：优先 Gitee `main` 归档，失败切 GitHub 归档，再失败回退 `git clone`，不依赖 Release 包。
 - 安装结束会打印本机 IP + 端口形式的引导页、前台识别页和后台管理地址，以及管理员账号。
 
 ### 2. 配置对外访问

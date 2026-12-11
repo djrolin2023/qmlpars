@@ -195,6 +195,18 @@
   });
   // 兜底：load 后若子页已就绪则直接下发
   window.addEventListener('load', function(){ if(plateReady) postCam(document.getElementById('frame-plate'), 'start'); });
+
+  /* APP 长按图标快捷方式：index.html#plate / #vehicles 直接切到对应 Tab */
+  function applyShortcutHash(){
+    var h = (location.hash || '').replace('#', '');
+    if(h === 'plate' || h === 'vehicles'){ try{ switchView(h); }catch(e){} }
+  }
+  window.addEventListener('hashchange', applyShortcutHash);
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', applyShortcutHash);
+  } else {
+    applyShortcutHash();
+  }
   </script>
 </body>
 </html>

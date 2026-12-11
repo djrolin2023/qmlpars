@@ -9,7 +9,7 @@ module.exports = function (ctx) {
   const { normalizePlate, toPlateKey } = require('../plate')
   const { hashPassword, verifyPassword } = require('../auth')
   const { flattenIfTransparent } = require('../image')
-  const { isVehicleValid } = require('./common')
+  const { isVehicleValid, LONG_VALID_SQL, VALID_END_SQL } = require('./common')
 
   function nowLocal() {
     const d = new Date()
@@ -312,10 +312,10 @@ module.exports = function (ctx) {
     try {
       const today = new Date().toLocaleDateString('sv')
       const vehicleTotal = (db.prepare('SELECT COUNT(*) AS c FROM vehicles').get().c) || 0
-      const endExpr = "CASE WHEN validUntil LIKE '%~%' THEN substr(validUntil, instr(validUntil,'~')+1) ELSE validUntil END"
-      const longTermTotal = (db.prepare("SELECT COUNT(*) AS c FROM vehicles WHERE validUntil IS NULL OR validUntil = ''").get().c) || 0
-      const expiredTotal = (db.prepare("SELECT COUNT(*) AS c FROM vehicles WHERE validUntil IS NOT NULL AND validUntil <> '' AND date(" + endExpr + ") < date('now')").get().c) || 0
-      const tempTotal = (db.prepare("SELECT COUNT(*) AS c FROM vehicles WHERE validUntil IS NOT NULL AND validUntil <> '' AND date(" + endExpr + ") >= date('now')").get().c) || 0
+      const endExpr = VALID_END_SQL
+      const longTermTotal = (db.prepare(`SELECT COUNT(*) AS c FROM vehicles WHERE ${LONG_VALID_SQL}`).get().c) || 0
+      const expiredTotal = (db.prepare(`SELECT COUNT(*) AS c FROM vehicles WHERE NOT ${LONG_VALID_SQL} AND validUntil IS NOT NULL AND validUntil <> '' AND date(${endExpr}) < date('now','localtime')`).get().c) || 0
+      const tempTotal = (db.prepare(`SELECT COUNT(*) AS c FROM vehicles WHERE NOT ${LONG_VALID_SQL} AND validUntil IS NOT NULL AND validUntil <> '' AND date(${endExpr}) >= date('now','localtime')`).get().c) || 0
       const logTotal = (db.prepare('SELECT COUNT(*) AS c FROM recognition_logs').get().c) || 0
       const todayTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE date(createdAt) = date('now','localtime')").get().c) || 0
       const internalTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE result LIKE '%成功%' OR result LIKE '%命中%'").get().c) || 0
@@ -446,11 +446,11 @@ module.exports = function (ctx) {
     let where = '', params = []
     if (dept) { where = ' WHERE department LIKE ?'; params.push('%' + dept + '%') }
     if (validity === 'long' || validity === 'temp' || validity === 'expired') {
-      const endExpr = "CASE WHEN validUntil LIKE '%~%' THEN substr(validUntil, instr(validUntil,'~')+1) ELSE validUntil END"
+      const endExpr = VALID_END_SQL
       let cond
-      if (validity === 'long') cond = "(validUntil IS NULL OR validUntil = '')"
-      else if (validity === 'expired') cond = "(validUntil IS NOT NULL AND validUntil <> '' AND date(" + endExpr + ") < date('now','localtime'))"
-      else cond = "(validUntil IS NOT NULL AND validUntil <> '' AND date(" + endExpr + ") >= date('now','localtime'))"
+      if (validity === 'long') cond = LONG_VALID_SQL
+      else if (validity === 'expired') cond = `(NOT ${LONG_VALID_SQL} AND validUntil IS NOT NULL AND validUntil <> '' AND date(${endExpr}) < date('now','localtime'))`
+      else cond = `(NOT ${LONG_VALID_SQL} AND validUntil IS NOT NULL AND validUntil <> '' AND date(${endExpr}) >= date('now','localtime'))`
       where += (where ? ' AND' : ' WHERE') + ' ' + cond
     }
     if (keyword) {
@@ -483,13 +483,19 @@ module.exports = function (ctx) {
   // 5. 单独上传车辆照片
   router.post('/api/admin/vehicles/photo', authMiddleware, upload.single('photo'), async (req, res) => {
     if (!req.file) return res.status(400).json({ success: false, message: '未收到图片' })
-    // 透明 PNG 自动合成主色渐变底，输出不透明图（安卓 APP / 移动端统一显示）
-    await flattenIfTransparent(req.file.path)
-    res.json({ success: true, url: `${config.baseUrl(req)}/uploads/${req.file.filename}` })
+    try {
+      // 透明 PNG 自动合成主色渐变底，输出不透明图（安卓 APP / 移动端统一显示）
+      await flattenIfTransparent(req.file.path)
+      res.json({ success: true, url: `${config.baseUrl(req)}/uploads/${req.file.filename}` })
+    } catch (e) {
+      if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (_) {} }
+      res.status(500).json({ success: false, message: '照片处理失败：' + e.message })
+    }
   })
 
   // 6. 新增/编辑车辆
   router.post('/api/admin/vehicles', authMiddleware, upload.single('photo'), async (req, res) => {
+    try {
     const b = req.body || {}
     const plateNo = normalizePlate(b.plateNo)
     if (!plateNo) return res.status(400).json({ success: false, message: '车牌号不能为空' })
@@ -523,6 +529,10 @@ module.exports = function (ctx) {
     }
     ctx.addSysLog(editId ? '编辑车辆' : '新增车辆', plateNo, editId ? null : ('车主：' + (b.owner || '')), (req.admin && req.admin.username) || (req.user && req.user.username) || '未知', req.ip)
     res.json({ success: true, message: '保存成功' })
+    } catch (e) {
+      if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (_) {} }
+      res.status(500).json({ success: false, message: '保存失败：' + e.message })
+    }
   })
   // 6.0 批量新增车辆（多行表单 / 批量输入，后端仅接收已解析的数组）
   // conflict 策略：skip(默认，跳过已存在) / update(覆盖已存在)；车牌不允许重复
@@ -530,6 +540,10 @@ module.exports = function (ctx) {
     const body = req.body || {}
     let items = body.items
     const conflict = body.conflict === 'update' ? 'update' : 'skip'
+    // 普通用户只能批量新增，覆盖更新已有车辆需要管理员权限
+    if (conflict === 'update' && req.admin.role !== 'admin' && req.admin.role !== 'manager') {
+      return res.status(403).json({ success: false, message: '权限不足：覆盖更新已有车辆需要管理员权限' })
+    }
     if (!Array.isArray(items)) return res.status(400).json({ success: false, message: '数据格式错误' })
     items = items.slice(0, 1000)
     if (!items.length) return res.status(400).json({ success: false, message: '未解析到任何车辆数据' })
@@ -764,6 +778,10 @@ module.exports = function (ctx) {
     if (!id) return res.status(400).json({ success: false, message: '内置管理员不可编辑' })
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
     if (!u) return res.status(404).json({ success: false, message: '用户不存在' })
+    // 普通管理员只能维护普通用户，不能编辑/降级管理员或普通管理员账号
+    if (req.admin.role !== 'admin' && u.role !== 'user') {
+      return res.status(403).json({ success: false, message: '权限不足：普通管理员只能维护普通用户账号' })
+    }
     const name = String((req.body && req.body.name) || '').trim()
     const phone = String((req.body && req.body.phone) || '').trim()
     const remark = String((req.body && req.body.remark) || '').trim()
@@ -793,6 +811,10 @@ module.exports = function (ctx) {
     const id = Number(req.params.id)
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
     if (!u) return res.status(404).json({ success: false, message: '用户不存在' })
+    // 普通管理员不能删除管理员/普通管理员账号
+    if (req.admin.role !== 'admin' && u.role !== 'user') {
+      return res.status(403).json({ success: false, message: '权限不足：普通管理员只能删除普通用户账号' })
+    }
     db.prepare('DELETE FROM user_sessions WHERE userId = ?').run(id)
     db.prepare('DELETE FROM users WHERE id = ?').run(id)
     ctx.addSysLog('删除用户', u.username, null, req.admin.username, req.ip)

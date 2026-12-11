@@ -15,7 +15,25 @@ const API = (_rawApi || '').replace(/\/+$/, '');
 /* ============ 用户登录门禁 ============ */
 const USER_TOKEN_KEY='qmlpars_user_token';
 function getUserToken(){ return localStorage.getItem(USER_TOKEN_KEY)||''; }
-function setUserToken(t){ if(t) localStorage.setItem(USER_TOKEN_KEY,t); else localStorage.removeItem(USER_TOKEN_KEY); }
+function setUserToken(t){
+  if(t) localStorage.setItem(USER_TOKEN_KEY,t); else localStorage.removeItem(USER_TOKEN_KEY);
+  // 同步登录态给原生（桌面「今日识别」小部件需要 token 判断是否登录）
+  try{
+    if(window.QmlparsApp){
+      if(t && typeof window.QmlparsApp.setAuthToken==='function') window.QmlparsApp.setAuthToken(t);
+      else if(!t && typeof window.QmlparsApp.clearAuthToken==='function') window.QmlparsApp.clearAuthToken();
+    }
+  }catch(e){}
+}
+// 页面加载时把已有登录态补同步给原生（APP 升级/重启后无需重新登录）
+try{
+  var _nativeToken=getUserToken();
+  if(_nativeToken && window.QmlparsApp && typeof window.QmlparsApp.setAuthToken==='function'){
+    window.QmlparsApp.setAuthToken(_nativeToken);
+  }
+}catch(e){}
+/* 当前登录用户角色（admin/manager/user）：用于前端按权限隐藏编辑/删除入口 */
+function getUserRole(){ return localStorage.getItem('qmlpars_user_role')||'user'; }
 
 /* 带用户 token 的 fetch：自动加 x-user-token，401 needLogin 时跳登录页 */
 async function userFetch(url, opts){
@@ -196,7 +214,10 @@ async function applyFavicon(){
 function goLogin(){
   setUserToken('');
   try { localStorage.removeItem('guard_auto_login'); } catch(_){}
-  location.replace('login.html?redirect=' + encodeURIComponent(location.pathname + location.search));
+  const target = 'login.html?redirect=' + encodeURIComponent(location.pathname + location.search);
+  // iframe 内登录失效时跳顶层，避免登录页被嵌进车辆页形成套娃
+  if (window.top && window.top !== window.self) window.top.location.replace(target)
+  else location.replace(target)
 }
 
 /* 登录态校验：带 token 且后端 /api/auth/me 有效才返回 true（带超时兜底，避免无限 pending） */
@@ -208,7 +229,7 @@ async function checkLogin(){
     const to=setTimeout(()=>ctrl.abort(), 6000);
     const r=await fetch(API+'/api/auth/me',{headers:{'x-user-token':t}, signal:ctrl.signal});
     clearTimeout(to);
-    if(r.ok){ const j=await r.json(); return !!(j&&j.success); }
+    if(r.ok){ const j=await r.json(); if(j&&j.success){ try{ if(j.data&&j.data.role) localStorage.setItem('qmlpars_user_role', j.data.role); }catch(_){} return true; } }
   } catch(_){}
   return false;
 }
@@ -288,13 +309,27 @@ function bindChangePwdEvents(){
 }
 
 async function doLogin(username, password, autoLogin){
-  const r=await fetch(API+'/api/auth/login',{
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({username,password})
-  });
-  const j=await r.json();
+  let r;
+  try {
+    r = await fetch(API+'/api/auth/login',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username,password})
+    });
+  } catch (e) {
+    // 网络错误/CORS 拒绝/超时等：返回友好提示而非抛错让按钮永远卡在"登录中..."
+    return {ok:false, msg:'网络异常，请检查网络后重试(' + (e && e.message ? e.message : '未知错误') + ')'};
+  }
+  let j;
+  try { j = await r.json(); } catch(e) {
+    // 拿到原始 body 帮排查：opaqueredirect / opaqueresponse / 截断等
+    let raw = '';
+    try { raw = await r.text(); } catch(_){}
+    return {ok:false, msg:'服务器返回异常(' + r.status + ',type=' + (r.type||'?') + ',body=' + (raw||'<不可读>').slice(0,80) + ')'};
+  }
+  if(!j){ return {ok:false, msg:'服务器返回为空'}; }
   if(j.success && j.data && j.data.token){
     setUserToken(j.data.token);
+    try { localStorage.setItem('qmlpars_user_role', j.data.role || 'user'); } catch(_){}
     // 自动登录：记住账号并标记，下次直接进入；未勾选则不标记
     try {
       localStorage.setItem('guard_auto_login', autoLogin ? '1' : '');
@@ -311,7 +346,8 @@ async function doLogin(username, password, autoLogin){
     const rawRedirect = getQuery('redirect') || 'index.html';
     let safeRedirect = 'index.html';
     try {
-      const u = new URL(rawRedirect, location.origin);
+      // base 用 location.href：H5 部署在 /cpsb/ 时，redirect=./ 才能正确解析回 /cpsb/
+      const u = new URL(rawRedirect, location.href);
       if (u.origin === location.origin) safeRedirect = u.toString();
     } catch (_) {}
     if (/^\/(?!\/)[\w\u4e00-\u9fa5./?&=%#-]*$/.test(rawRedirect)) safeRedirect = rawRedirect;
@@ -325,6 +361,7 @@ async function doLogin(username, password, autoLogin){
 async function goLogout(){
   const t=getUserToken();
   setUserToken('');
+  try { localStorage.removeItem('qmlpars_user_role'); } catch(_){}
   try { localStorage.removeItem('guard_auto_login'); } catch(_){}
   if(t){ try{ await fetch(API+'/api/auth/logout',{method:'POST',headers:{'x-user-token':t}}); }catch(_){} }
   location.replace('logout.html');
@@ -344,7 +381,8 @@ function bindCpsbLogin(){
           // 开放重定向防护：仅允许站内相对路径 / 同域绝对路径，拒绝带协议或 // 的外部跳转
           let redirect = 'index.html';
           try {
-            const u = new URL(rawRedirect, location.origin);
+            // base 用 location.href：H5 部署在 /cpsb/ 时，redirect=./ 才能正确解析回 /cpsb/
+            const u = new URL(rawRedirect, location.href);
             if (u.origin === location.origin) redirect = u.toString();
           } catch (_) { /* 非法 URL 走默认 */ }
           if (/^\/(?!\/)[\w\u4e00-\u9fa5./?&=%#-]*$/.test(rawRedirect)) {
@@ -740,3 +778,58 @@ async function copyLink(){
     document.body.removeChild(ta);
   }
 }
+
+/* APP 新版本检测：仅对构建时注入版本号的 APP 生效（UA: qmlparsAPP/x.y.z） */
+function _verParts(v){ return String(v||'').split('.').map(n=>parseInt(n,10)||0); }
+function _verGt(a,b){
+  const x=_verParts(a), y=_verParts(b);
+  for(let i=0;i<Math.max(x.length,y.length);i++){
+    const xi=x[i]||0, yi=y[i]||0;
+    if(xi!==yi) return xi>yi;
+  }
+  return false;
+}
+/* APP 内更新：优先调用原生下载并拉起安装（window.QmlparsApp），无桥接时回退下载页 */
+async function startAppUpdate(tip){
+  const bridge = window.QmlparsApp;
+  if(!bridge || typeof bridge.installUpdate!=='function'){ location.href='/app'; return; }
+  try{
+    if(tip) tip.textContent='正在获取安装包…';
+    let name='';
+    try{
+      const r=await fetch('/api/buildapp/latest?_='+Date.now(),{cache:'no-store'});
+      if(r.ok){ const j=await r.json(); name=(j&&j.data&&j.data.outName)||''; }
+    }catch(e){}
+    if(!name){
+      if(tip) tip.textContent='未找到安装包，请到下载页手动下载';
+      location.href='/app'; return;
+    }
+    if(tip) tip.textContent='正在下载新版本…';
+    bridge.installUpdate(location.origin + '/app/downloads/' + encodeURIComponent(name));
+  }catch(e){ location.href='/app'; }
+}
+async function checkAppUpdate(){
+  try{
+    const m=/qmlparsAPP\/(\d+(?:\.\d+)*)/i.exec(navigator.userAgent||'');
+    if(!m) return;
+    const cur=m[1];
+    const r=await fetch('/version.json?_='+Date.now(),{cache:'no-store'});
+    if(!r.ok) return;
+    const j=await r.json();
+    const latest=(j&&j.version)||'';
+    if(!latest||!_verGt(latest,cur)) return;
+    try{ if(localStorage.getItem('qmlpars_app_ignore')===latest) return; }catch(e){}
+    if(document.getElementById('appUpdateBar')) return;
+    const bar=document.createElement('div');
+    bar.id='appUpdateBar';
+    bar.style.cssText='position:fixed;left:12px;right:12px;bottom:18px;z-index:9999;background:#0f172a;color:#fff;border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:13px';
+    const tip=document.createElement('span'); tip.style.flex='1'; tip.textContent='发现新版本 v'+latest;
+    const go=document.createElement('button'); go.type='button'; go.textContent='立即更新'; go.style.cssText='background:#2563eb;color:#fff;padding:6px 12px;border-radius:8px;border:0;font-size:13px;cursor:pointer';
+    go.onclick=function(){ go.disabled=true; startAppUpdate(tip); };
+    const ig=document.createElement('button'); ig.type='button'; ig.textContent='忽略'; ig.style.cssText='background:transparent;border:0;color:#94a3b8;font-size:13px';
+    ig.onclick=()=>{ try{ localStorage.setItem('qmlpars_app_ignore',latest); }catch(e){} bar.remove(); };
+    bar.appendChild(tip); bar.appendChild(go); bar.appendChild(ig);
+    document.body.appendChild(bar);
+  }catch(e){}
+}
+window.addEventListener('load', function(){ setTimeout(checkAppUpdate, 2000); });

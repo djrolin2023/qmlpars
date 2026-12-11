@@ -13,6 +13,16 @@ module.exports = function (ctx) {
   const ai = require('../ai')
   const { isVehicleValid } = require('./common')
 
+  // 离线包版本：车辆数 + 最后更新时间 + 最大 id，任一变化即视为有新数据
+  function offlineVersion() {
+    try {
+      const r = db.prepare('SELECT COUNT(*) AS c, MAX(updatedAt) AS mu, MAX(id) AS mi FROM vehicles').get()
+      return `${r.c || 0}|${r.mu || ''}|${r.mi || 0}`
+    } catch (e) {
+      return '0||0'
+    }
+  }
+
   // 并发去重锁：同一张图（按 base64/url 指纹）正在识别时复用同一 Promise，
   // 避免同一请求内多 OCR 通道并行触发各家限速/配额竞态、以及高并发下重复识别。
   const _ocrLocks = new Map()
@@ -58,7 +68,7 @@ module.exports = function (ctx) {
     } else {
       user = db.prepare('SELECT * FROM users WHERE username = ?').get(account)
     }
-    const isAdminAccount = (account === config.ADMIN_USERNAME || account === 'admin')
+    const isAdminAccount = (account === config.ADMIN_USERNAME)
     // 规范身份键：普通用户用 userId，管理员用固定 'admin'，未知账号用原始字符串
     const lockKey = user ? ('u' + user.id) : (isAdminAccount ? 'admin' : ('raw:' + account))
 
@@ -81,8 +91,8 @@ module.exports = function (ctx) {
       return res.json({ success: true, data: { token, userId: user.id, username: user.username, name: user.name || '', role: user.role, loginIp: req.ip || '' } })
     }
 
-    // 2) 兜底：管理员账号登录（用户名固定 admin）
-    if (account === 'admin') {
+    // 2) 兜底：管理员账号登录（用户名取系统设置，默认 admin）
+    if (account === config.ADMIN_USERNAME) {
       let ok = false
       if (config.ADMIN_PASSWORD_HASH) ok = verifyPassword(password, config.ADMIN_PASSWORD_HASH)
       else if (config.ADMIN_PASSWORD) ok = (password === config.ADMIN_PASSWORD)
@@ -91,10 +101,10 @@ module.exports = function (ctx) {
         const expireAt = new Date(Date.now() + config.TOKEN_EXPIRE_HOURS * 3600000).toLocaleString('sv')
         enforceDeviceLimit(0, req)
         db.prepare('INSERT INTO user_sessions (token, userId, username, ip, ua, expireAt) VALUES (?,?,?,?,?,?)')
-          .run(token, 0, 'admin', req.ip || null, (req.headers['user-agent'] || '').slice(0, 255), expireAt)
+          .run(token, 0, config.ADMIN_USERNAME, req.ip || null, (req.headers['user-agent'] || '').slice(0, 255), expireAt)
         db.prepare('INSERT INTO login_attempts (username, success, ip) VALUES (?,?,?)').run(lockKey, 1, req.ip || null)
         db.prepare('DELETE FROM login_attempts WHERE username = ? AND success = 0').run(lockKey)
-        return res.json({ success: true, data: { token, userId: 0, username: 'admin', name: '管理员', role: 'admin', loginIp: req.ip || '' } })
+        return res.json({ success: true, data: { token, userId: 0, username: config.ADMIN_USERNAME, name: '管理员', role: 'admin', loginIp: req.ip || '' } })
       }
     }
 
@@ -103,8 +113,8 @@ module.exports = function (ctx) {
   })
 
   router.get('/api/auth/me', userAuthMiddleware, (req, res) => {
-    if (req.user.role === 'admin' || req.user.username === 'admin') {
-      return res.json({ success: true, data: { userId: 0, username: 'admin', name: '管理员', role: 'admin' } })
+    if (req.user.role === 'admin') {
+      return res.json({ success: true, data: { userId: 0, username: req.user.username || config.ADMIN_USERNAME, name: '管理员', role: 'admin' } })
     }
     const u = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.userId) || {}
     res.json({ success: true, data: { userId: req.user.userId, username: req.user.username, name: u.name || '', role: req.user.role } })
@@ -115,6 +125,50 @@ module.exports = function (ctx) {
     res.json({ success: true })
   })
 
+  // APP 离线数据包：车辆基础信息（用于手机端离线查询，减少服务器压力）
+  router.get('/api/app/offline-package', userAuthMiddleware, (req, res) => {
+    try {
+      const rows = db.prepare(`SELECT plateNo, owner, phone, department, remark, validUntil,
+        bodyColor, vehicleType, energyType, updatedAt FROM vehicles ORDER BY id`).all()
+      const now = new Date()
+      const pad = n => String(n).padStart(2, '0')
+      const generatedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+      res.json({ success: true, data: { generatedAt, version: offlineVersion(), count: rows.length, vehicles: rows } })
+    } catch (e) {
+      res.status(500).json({ success: false, message: e.message })
+    }
+  })
+
+  // 离线包版本信息（设置页自动比对用，只返回计数与版本，数据量很小）
+  router.get('/api/app/offline-package/meta', userAuthMiddleware, (req, res) => {
+    try {
+      const row = db.prepare('SELECT COUNT(*) AS c, MAX(updatedAt) AS mu, MAX(id) AS mi FROM vehicles').get()
+      const now = new Date()
+      const pad = n => String(n).padStart(2, '0')
+      const generatedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+      res.json({ success: true, data: { version: offlineVersion(), count: row.c || 0, generatedAt } })
+    } catch (e) {
+      res.status(500).json({ success: false, message: e.message })
+    }
+  })
+
+  // 桌面小部件汇总数据（APP 原生小部件调用，任何已登录用户可读）
+  router.get('/api/widget/summary', userAuthMiddleware, (req, res) => {
+    try {
+      const todayTotal = (db.prepare("SELECT COUNT(*) AS c FROM recognition_logs WHERE date(createdAt) = date('now','localtime')").get().c) || 0
+      const latest = db.prepare('SELECT plateNo, result, CAST(createdAt AS TEXT) AS createdAt FROM recognition_logs ORDER BY id DESC LIMIT 1').get()
+      res.json({
+        success: true,
+        data: {
+          todayTotal,
+          latest: latest ? { plateNo: latest.plateNo || '', result: latest.result || '', createdAt: latest.createdAt } : null
+        }
+      })
+    } catch (e) {
+      res.status(500).json({ success: false, message: e.message })
+    }
+  })
+
   // 用户（前台/H5/APP）修改自己的密码
   router.post('/api/auth/change-password', userAuthMiddleware, (req, res) => {
     try {
@@ -123,7 +177,7 @@ module.exports = function (ctx) {
       if (!oldPassword || !newPassword) return res.status(400).json({ success: false, message: '请填写当前密码和新密码' })
       if (newPassword.length < 6) return res.status(400).json({ success: false, message: '新密码至少 6 位' })
 
-      if (req.user.username === 'admin') {
+      if (req.user.username === config.ADMIN_USERNAME) {
         // 管理员账号：与后台管理员密码一致
         let ok = false
         if (config.ADMIN_PASSWORD_HASH) ok = verifyPassword(oldPassword, config.ADMIN_PASSWORD_HASH)
@@ -185,7 +239,7 @@ module.exports = function (ctx) {
       } else if (req.body.imageUrl) {
         imageUrl = req.body.imageUrl
       }
-      console.log('[OCR] channel=%s, hasFile=%s, base64Len=%s, url=%s', channel, !!req.file, imageBase64 ? imageBase64.length : 0, imageUrl || '')
+      console.log('[OCR] channel=%s, user=%s, ip=%s, hasFile=%s, base64Len=%s, url=%s', channel, (req.user && req.user.username) || '', req.ip || '', !!req.file, imageBase64 ? imageBase64.length : 0, imageUrl || '')
       const opUser = req.user ? (req.user.username) : ''
       const opName = req.user && (req.user.role === 'admin' || req.user.username === 'admin')
         ? '管理员'
@@ -225,33 +279,25 @@ module.exports = function (ctx) {
       // 并发去重：同一张图指纹（base64/url）复用一次识别
       const ocrKey = ocrB64 || imageUrl || ('rand' + Date.now() + Math.random())
       result = await withOcrLock(ocrKey, async () => {
-        // 并行竞速：首通道成功后立即 abort 其余请求，避免继续消耗配额
-        const controller = new AbortController()
-        const signal = controller.signal
-        return new Promise(resolve => {
-          let settled = false
-          let err = null
-          let remaining = channels.length
-          channels.forEach(([name, fn]) => {
-            fn(ocrB64, imageUrl, signal).then(r => {
-              if (!settled) {
-                settled = true
-                controller.abort() // 取消其余通道，节省配额
-                resolve({ result: r, source: name })
-              }
-            }).catch(e => {
-              err = e
-              remaining--
-              if (remaining === 0 && !settled) {
-                settled = true
-                lastErr = err
-                resolve(null)
-              }
-            })
-          })
-        })
+        // 串行：按顺序尝试（腾讯优先），前一个失败才调用下一个；
+        // 避免并行时双份消耗配额、以及百度免费 QPS 被连续扫描打到限流
+        for (const [name, fn] of channels) {
+          // 单通道 8 秒上限：串行时避免某家网络挂起导致整次识别长时间等待
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 8000)
+          try {
+            const r = await fn(ocrB64, imageUrl, controller.signal)
+            if (r && r.plateNo) return { result: r, source: name }
+          } catch (e) {
+            lastErr = e
+            console.log('[OCR] 通道失败 %s: %s', name, e.message)
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        return null
       })
-      if (result) { result = result.result; source = result.source }
+      if (result) { source = result.source; result = result.result }
       if (!result || !result.plateNo) {
         console.log('[OCR] 所有通道失败: lastErr=%s', lastErr && lastErr.stack ? lastErr.stack : lastErr)
         if (req.file && fs.existsSync(req.file.path)) { try { fs.unlinkSync(req.file.path) } catch (e) {} }
@@ -279,6 +325,11 @@ module.exports = function (ctx) {
         const opUsername = (req.user && req.user.username) || (req.admin && req.admin.username) || null
         const logResult = ctx.logRecognition(plateNo, source, result.confidence, vehicle ? '成功' : '无车辆数据', channel, snapImageUrl, req.user ? req.user.userId : null, opName, opUsername)
         logId = logResult && logResult.id
+        // 去重命中时本次抓拍不会被任何日志引用，立即删除，避免快照目录持续膨胀
+        if (logResult && logResult.deduped && snapFile) {
+          try { fs.unlinkSync(path.join(ctx.SNAP_DIR, snapFile)) } catch (_) {}
+          snapFile = null
+        }
         if (logId && qualityInfo) {
           try { db.prepare('UPDATE recognition_logs SET aiQuality=? WHERE id=?').run(JSON.stringify(qualityInfo), logId) } catch (_) {}
         }
@@ -357,8 +408,9 @@ module.exports = function (ctx) {
       const q = plateKey
       let v = q ? db.prepare('SELECT * FROM vehicles WHERE plateKey = ?').get(q) : null
       if (!v && q && q.length >= 4) {
-        const all = db.prepare('SELECT * FROM vehicles').all()
-        v = all.find(row => row.plateKey && row.plateKey.includes(q)) || null
+        // 模糊匹配交给 SQLite（plateKey 有索引），避免把全表拉到内存里 includes
+        const kw = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'
+        v = db.prepare("SELECT * FROM vehicles WHERE plateKey LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 1").get(kw) || null
       }
       const stat = db.prepare('SELECT COUNT(*) AS cnt, MAX(createdAt) AS lastAt FROM recognition_logs WHERE plateNo = ?').get(plate || '') || { cnt: 0, lastAt: '' }
       res.json({ success: true, data: { isInternal: !!v, scanCount: stat.cnt || 0, lastScanAt: stat.lastAt || '', vehicle: v ? { ...v, photoUrl: `${config.baseUrl(req)}/api/vehicles/${v.id}/photo`, valid: isVehicleValid(v) } : null } })

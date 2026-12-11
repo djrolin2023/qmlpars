@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="plate" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_plate"
+        android:shortcutShortLabel="@string/shortcut_plate_short"
+        android:shortcutLongLabel="@string/shortcut_plate_long">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.qmlpars.com"
+            android:targetClass="cn.qmlpars.com.MainActivity"
+            android:data="qmlpars://plate" />
+    </shortcut>
+    <shortcut android:shortcutId="vehicles" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_vehicle"
+        android:shortcutShortLabel="@string/shortcut_vehicles_short"
+        android:shortcutLongLabel="@string/shortcut_vehicles_long">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.qmlpars.com"
+            android:targetClass="cn.qmlpars.com.MainActivity"
+            android:data="qmlpars://vehicles" />
+    </shortcut>
+</shortcuts>

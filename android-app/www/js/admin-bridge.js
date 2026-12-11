@@ -156,5 +156,7 @@ function h5Relogin() {
   try { localStorage.removeItem('qmlpars_user_token'); } catch (_) {}
   setToken('');
   localStorage.removeItem('qmlpars_admin_user');
-  location.href = 'login.html';
+  const target = 'login.html?redirect=' + encodeURIComponent(location.pathname + location.search);
+  if (window.top && window.top !== window.self) window.top.location.href = target
+  else location.href = target
 }

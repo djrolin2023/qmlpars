@@ -2,4 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-path name="my_images" path="." />
     <cache-path name="my_cache_images" path="." />
+    <!-- APP 内更新：下载到外部私有目录的安装包，供安装器读取 -->
+    <external-files-path name="updates" path="Download/" />
 </paths>

@@ -162,7 +162,7 @@
     .progress-pct { color:#38bdf8; font-weight:600; font-variant-numeric:tabular-nums; }
 
     .console { margin-top:22px; background:#0b1120; border:1px solid #1e293b; border-radius:11px; padding:14px 16px;
-      font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; line-height:1.7; color:#94f0c5; height:230px; overflow-y:auto; white-space:pre-wrap; display:none; }
+      font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; line-height:1.45; color:#94f0c5; height:230px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; display:none; }
     .console.show { display:block; }
 
     /* 构建进度模态框 */
@@ -367,7 +367,7 @@
               若你已有从别处（如 Android Studio / keytool）生成的 <code>.keystore</code> 或 <code>.jks</code>，直接上传即可，下方填写对应密码与别名。</p>
               <p><b>⚠ 关键提醒</b><br>
               请妥善备份 <b style="color:#f59e0b">qianming.keystore</b>（或你生成的文件）。<b>更换证书后旧用户将无法覆盖升级</b>（需先卸载再装）。
-              密码仅在打包时使用、不保存于服务器，请自行记录。</p>
+              密码仅在本次打包时使用、<b>不会保存</b>；下次打包若继续使用自有证书，请<b>重新上传证书并填写密码</b>，否则会回退到自动生成证书，签名不一致将无法覆盖安装。</p>
               <p class="tut-cmd">本机手动生成命令（可选）：<br>
               <code>keytool -genkey -v -keystore qianming.keystore -alias qianming -keyalg RSA -keysize 2048 -validity 10000</code></p>
             </div>
@@ -500,13 +500,16 @@
       document.querySelectorAll('[data-prev]').forEach(b => b.addEventListener('click', () => showStep(stepIdx - 1)))
       navItems.forEach(it => it.addEventListener('click', () => {
         const t = it.dataset.tab
-        if (t === 'history') {
+        // history / distribute 是独立面板，不参与指导航步骤
+        if (t === 'history' || t === 'distribute') {
           navItems.forEach(n => n.classList.toggle('active', n === it))
           panels.forEach(p => p.classList.toggle('active', p.dataset.panel === t))
-          loadApks()
-        } else {
-          const i = STEPS.indexOf(t); if (i >= 0) showStep(i)
+          if (t === 'history') loadApks()
+          if (t === 'distribute') loadQr()
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+          return
         }
+        const i = STEPS.indexOf(t); if (i >= 0) showStep(i)
       }))
 
       const appName = $('appName'), appId = $('appId'), serverUrl = $('serverUrl')
@@ -768,7 +771,47 @@
       }
 
       let polling = null
-      function appendLog(msg) { consoleEl.classList.add('show'); consoleEl.textContent += msg + '\n'; consoleEl.scrollTop = consoleEl.scrollHeight }
+      // Gradle 原始日志中文化 + 去除 ANSI/回车重绘/空白行，避免日志区出现大片空白
+      const LOG_ZH_RULES = [
+        [/^> Configure project (.+)$/, '> 配置项目 $1'],
+        [/^> Task (.+)$/, '> 执行任务 $1'],
+        [/^BUILD SUCCESSFUL in (.+)$/, '构建成功，用时 $1'],
+        [/^BUILD FAILED in (.+)$/, '构建失败，用时 $1'],
+        [/^FAILURE: Build failed with an exception\.$/, '构建失败，出现异常'],
+        [/^\* What went wrong:$/, '* 问题原因：'],
+        [/^\* Try:$/, '* 建议：'],
+        [/^WARNING: Using flatDir should be avoided.*$/, '警告：使用了 flatDir 本地仓库（Capacitor 依赖需要），可忽略'],
+        [/^Build was configured to prefer settings repositories over project repositories.*$/, '仓库配置提示：使用了 flatDir 本地仓库（Capacitor 依赖需要），可忽略'],
+        [/^Daemon will be stopped at the end of the build$/, '构建结束后将停止 Gradle 守护进程'],
+        [/^For more on this, please refer to$/, '更多说明请参考：'],
+        [/^in the Gradle documentation\.$/, '（以上为 Gradle 官方文档说明）'],
+        [/^Deprecated Gradle features were used in this build.*$/, '本次构建使用了已弃用的 Gradle 特性（不影响打包）'],
+        [/^You can use '--warning-mode all'.*$/, '可用 --warning-mode all 查看详细警告'],
+        [/^See https:\/\/docs\.gradle\.org.*$/, '详见 Gradle 官方文档'],
+        [/^https:\/\/docs\.gradle\.org.*$/, 'Gradle 文档：$&']
+      ]
+      function zhLogLine(line) {
+        for (const [re, rep] of LOG_ZH_RULES) if (re.test(line)) return line.replace(re, rep)
+        return line
+      }
+      function normalizeLog(msg) {
+        const raw = String(msg || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+        const out = []
+        for (const seg of raw.split('\n')) {
+          const parts = seg.split('\r').filter(s => s.trim() !== '')
+          const line = (parts.length ? parts[parts.length - 1] : '').replace(/\s+$/, '').trim()
+          if (!line) continue
+          out.push(zhLogLine(line))
+        }
+        return out.join('\n')
+      }
+      function appendLog(msg) {
+        const text = normalizeLog(msg)
+        if (!text) return
+        consoleEl.classList.add('show')
+        consoleEl.textContent += text + '\n'
+        consoleEl.scrollTop = consoleEl.scrollHeight
+      }
       function setStatus(type, text) { statusPill.className = 'status-pill ' + type; statusPill.textContent = text }
       function setProgressUI(pct, phase) {
         const p = Math.max(0, Math.min(100, Math.round(pct || 0)))
@@ -980,7 +1023,8 @@
             return
           }
           const data = r.data
-          const dlUrl = '/api/buildapp/download/' + encodeURIComponent(data.outName)
+          // 二维码必须是绝对地址，手机扫码才能直接下载
+          const dlUrl = location.origin + '/app/downloads/' + encodeURIComponent(data.outName)
           qrEmpty.style.display = 'none'
           qrImg.style.display = 'block'
           qrImg.src = '/api/buildapp/qrcode?url=' + encodeURIComponent(dlUrl) + '&size=240'
@@ -990,8 +1034,6 @@
         }
       }
       $('refreshQrBtn').addEventListener('click', loadQr)
-      // 进入分发面板时自动刷新二维码
-      navItems.forEach(n => n.addEventListener('click', () => { if (n.dataset.tab === 'distribute') loadQr() }))
       // 重启服务按钮
       $('restartSvcBtn').addEventListener('click', async () => {
         if (!confirm('确定要重启后端服务吗？\n重启期间页面会短暂不可用，systemd 将自动拉起服务。')) return

@@ -12,6 +12,20 @@ module.exports = function (ctx) {
   let sharpLib = null
   try { sharpLib = require('sharp') } catch (_) {}
 
+  // 打包表单专用上传：memoryStorage（生成图标需要 buffer），且允许 keystore 等非图片文件。
+  // 不能复用全局 upload（diskStorage + 图片白名单），否则自定义图标拿不到 buffer、keystore 被直接拒绝。
+  const buildUpload = ctx.multer({
+    storage: ctx.multer.memoryStorage(),
+    limits: { fileSize: 20 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase()
+      const isImage = /^image\//.test(file.mimetype || '') && ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)
+      const isKey = ['.keystore', '.jks', '.p12'].includes(ext)
+      if (isImage || isKey) return cb(null, true)
+      cb(new Error('仅支持图片（jpg/png/webp/svg）或 keystore 签名文件'))
+    }
+  })
+
   const ROOT = ctx.root
   const APP_DIR = path.join(ROOT, 'android-app')
   // 安卓 H5 源目录（用户维护，按需与 web/h5 区分）；打包时拷贝到临时 staging 目录处理，避免污染源码
@@ -211,12 +225,21 @@ module.exports = function (ctx) {
         const splashPipe = isSvg ? sharp(splashBuf, { density: 256 }) : sharp(splashBuf)
         const splashSizes = [
           { name: 'drawable', w: 480, h: 800 }, { name: 'drawable-hdpi', w: 720, h: 1280 },
-          { name: 'drawable-xhdpi', w: 960, h: 1600 }, { name: 'drawable-xxhdpi', w: 1440, h: 2560 }
+          { name: 'drawable-xhdpi', w: 960, h: 1600 }, { name: 'drawable-xxhdpi', w: 1440, h: 2560 },
+          { name: 'drawable-xxxhdpi', w: 1920, h: 3200 }
         ]
         for (const s of splashSizes) {
           const out = path.join(resBase, s.name, 'splash.png')
           await fsp.mkdir(path.dirname(out), { recursive: true })
           await splashPipe.clone().resize(s.w, s.h, { fit: 'cover' }).png().toFile(out)
+        }
+        // 清掉 Capacitor 模板自带的分方向开屏图（drawable-port-* / drawable-land-*）。
+        // 带 port/land 限定的资源优先级高于通用 drawable-*，不清理会盖掉这里生成的开屏图。
+        for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+          for (const q of ['drawable-port-', 'drawable-land-']) {
+            const p = path.join(resBase, q + d, 'splash.png')
+            try { if (fs.existsSync(p)) await fsp.unlink(p) } catch (_) {}
+          }
         }
       }
       return { ok: true }
@@ -333,7 +356,7 @@ module.exports = function (ctx) {
   }
 
   // 改写 capacitor.config.ts（应用名/包名/启动参数）
-  async function writeCapacitorConfig(appName, appId, splash, serverUrl) {
+  async function writeCapacitorConfig(appName, appId, splash, serverUrl, version) {
     const bg = (splash && splash.bg) || '#0f172a'
     const dur = (splash && splash.duration) || 3000
     // 关键：server.url 必须指向实际线上地址，让 webview 直接加载远端页面（同源 fetch）。
@@ -349,7 +372,7 @@ const config: CapacitorConfig = {
   appId: ${JSON.stringify(appId)},
   appName: ${JSON.stringify(appName)},
   webDir: 'www',
-  android: { appendUserAgent: 'qmlparsAPP' },
+  android: { appendUserAgent: ${JSON.stringify('qmlparsAPP/' + (version || ''))} },
   server: { androidScheme: 'https', url: ${JSON.stringify(androidUrl)}, cleartext: ${cleartext} },
   plugins: { SplashScreen: { launchShowDuration: ${dur}, backgroundColor: ${JSON.stringify(bg)}, androidScaleType: 'CENTER_CROP' } }
 };
@@ -378,8 +401,8 @@ export default config;
     const manifestPath = path.join(APP_DIR, 'android', 'app', 'src', 'main', 'AndroidManifest.xml')
     let m = await fsp.readFile(manifestPath, 'utf8')
 
-    // 1) 权限块：保留 INTERNET，按配置追加其余权限
-    const allPerms = new Set(['android.permission.INTERNET'])
+    // 1) 权限块：保留 INTERNET 与 APP 内更新安装权限，按配置追加其余权限
+    const allPerms = new Set(['android.permission.INTERNET', 'android.permission.REQUEST_INSTALL_PACKAGES'])
     ;(permissions || []).forEach(p => {
       const map = {
         CAMERA: 'android.permission.CAMERA',
@@ -419,6 +442,43 @@ export default config;
     await fsp.writeFile(manifestPath, m)
   }
 
+  // 写长按图标快捷方式：targetPackage 必须与当前包名一致，否则快捷方式点了无反应
+  async function writeShortcuts(appId) {
+    const resBase = path.join(APP_DIR, 'android', 'app', 'src', 'main', 'res')
+    const item = (id, icon, short, long, data) =>
+      '    <shortcut android:shortcutId="' + id + '" android:enabled="true"\n'
+      + '        android:icon="@drawable/' + icon + '"\n'
+      + '        android:shortcutShortLabel="@string/' + short + '"\n'
+      + '        android:shortcutLongLabel="@string/' + long + '">\n'
+      + '        <intent android:action="android.intent.action.VIEW"\n'
+      + '            android:targetPackage="' + appId + '"\n'
+      + '            android:targetClass="' + appId + '.MainActivity"\n'
+      + '            android:data="' + data + '" />\n'
+      + '    </shortcut>\n'
+    const xml = '<?xml version="1.0" encoding="utf-8"?>\n'
+      + '<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n'
+      + item('plate', 'ic_shortcut_plate', 'shortcut_plate_short', 'shortcut_plate_long', 'qmlpars://plate')
+      + item('vehicles', 'ic_shortcut_vehicle', 'shortcut_vehicles_short', 'shortcut_vehicles_long', 'qmlpars://vehicles')
+      + '</shortcuts>\n'
+    await fsp.mkdir(path.join(resBase, 'xml'), { recursive: true })
+    await fsp.writeFile(path.join(resBase, 'xml', 'shortcuts.xml'), xml)
+  }
+
+  // 写开屏配置资源；MainActivity 用 getIdentifier 读取，避免依赖 R 类（包名可变）
+  async function writeSplashConfig(bg, duration) {
+    const resBase = path.join(APP_DIR, 'android', 'app', 'src', 'main', 'res')
+    const safeBg = /^#[0-9a-fA-F]{6}$/.test(String(bg || '').trim()) ? String(bg).trim() : '#0f172a'
+    let dur = parseInt(duration, 10)
+    if (!(dur > 0)) dur = 3000
+    dur = Math.min(10000, Math.max(500, dur))
+    const xml = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+      + '    <color name="splash_bg">' + safeBg + '</color>\n'
+      + '    <integer name="splash_show_duration">' + dur + '</integer>\n'
+      + '</resources>\n'
+    await fsp.mkdir(path.join(resBase, 'values'), { recursive: true })
+    await fsp.writeFile(path.join(resBase, 'values', 'splash_config.xml'), xml)
+  }
+
   // 读取已保存的打包配置（供前端回填，避免每次重填）。不返回密码等敏感字段。
   router.get('/api/admin/buildapp/config', ...roleGate('admin'), async (req, res) => {
     try {
@@ -432,7 +492,7 @@ export default config;
   })
 
   // 保存打包配置（仅持久化填写内容，不触发构建）。用于"下次打开自动回填"
-  router.post('/api/admin/buildapp/config', ...roleGate('admin'), ctx.upload.none(), async (req, res) => {
+  router.post('/api/admin/buildapp/config', ...roleGate('admin'), buildUpload.none(), async (req, res) => {
     try {
       const c = req.body || {}
       const appName = (c.appName || '').trim()
@@ -457,7 +517,7 @@ export default config;
     }
   })
 
-  router.post('/api/admin/buildapp', ...roleGate('admin'),   ctx.upload.fields([
+  router.post('/api/admin/buildapp', ...roleGate('admin'),   buildUpload.fields([
     { name: 'icon', maxCount: 1 }, { name: 'splash', maxCount: 1 }, { name: 'keystore', maxCount: 1 }
   ]), async (req, res) => {
     if (building) return res.status(409).json({ success: false, message: '已有打包任务进行中，请稍候' })
@@ -536,6 +596,8 @@ export default config;
     building = true
     lastBuild = { status: 'running', appName, serverUrl, version, logs: [], startedAt: new Date().toISOString(), builtAt: new Date().toISOString(), iconUrl: getIconUrl() }
     const log = (m) => { if (lastBuild) lastBuild.logs.push(m) }
+    // 上传的自有 keystore 是内存 buffer，构建期间落成临时文件，结束后清理
+    let keystoreTmp = ''
 
     // 后台异步执行，立即返回已接受
     res.json({ success: true, data: { message: '已接受打包任务', version } })
@@ -641,15 +703,28 @@ export default config;
         } catch (e) { log('保存 app-icon.png 失败：' + e.message) }
 
         log('准备签名证书...')
-        await ensureKeystore(signStorePass, useUploadedKeystore ? uploadedKeystore.path : null, keyAlias, !useUploadedKeystore)
+        let keystorePath = null
+        if (useUploadedKeystore && uploadedKeystore) {
+          if (uploadedKeystore.buffer) {
+            keystoreTmp = path.join(APP_DIR, '.upload-keystore-' + process.pid + '-' + Date.now() + '.keystore')
+            await fsp.writeFile(keystoreTmp, uploadedKeystore.buffer)
+            keystorePath = keystoreTmp
+          } else {
+            keystorePath = uploadedKeystore.path || null
+          }
+        }
+        await ensureKeystore(signStorePass, keystorePath, keyAlias, !useUploadedKeystore)
         // 自有 keystore 的密码由本次表单提供，不入库；自动生成的已在上文生成时入库
         log('keystore 就绪' + (useUploadedKeystore ? '（自有证书）' : '（自动生成）'))
+        if (!useUploadedKeystore) log('提示：本次使用系统自动生成证书；若之前用自有证书打包过，签名不一致将无法覆盖安装')
         setProgress(45)
 
         log('写入工程配置...')
-        await writeCapacitorConfig(appName, appId, { bg: splashBg, duration: splashDuration }, serverUrl)
+        await writeCapacitorConfig(appName, appId, { bg: splashBg, duration: splashDuration }, serverUrl, version)
         await writeGradleConfig(appId, version)
         await writeManifest(permissions, orientation, immersive)
+        await writeShortcuts(appId)
+        await writeSplashConfig(splashBg, splashDuration)
         log('工程配置已写入')
         setProgress(55)
 
@@ -666,6 +741,7 @@ export default config;
         // 上限设 99，保证 100% 只在真正复制 APK 完成后出现
         startSmoothProgress(62, 99, 2, 1500)
         await run(gradleCmd, ['assembleRelease',
+          '--console=plain',
           '--gradle-user-home=' + gradleHome,
           '-PVERSION_CODE=' + versionToCode(version),
           '-PVERSION_NAME=' + version,
@@ -689,12 +765,22 @@ export default config;
         lastBuild.status = 'success'
         setProgress(100)
         log('APK 已输出: ' + outPath)
+        // 仅保留最近 3 个 APK，避免历史版本长期占盘
+        try {
+          const apks = fs.readdirSync(APP_OUT_DIR).filter(f => /\.apk$/i.test(f))
+            .map(f => ({ f, t: fs.statSync(path.join(APP_OUT_DIR, f)).mtimeMs }))
+            .sort((a, b) => b.t - a.t)
+          for (const old of apks.slice(3)) {
+            try { fs.unlinkSync(path.join(APP_OUT_DIR, old.f)) } catch (_) {}
+          }
+        } catch (_) {}
       } catch (e) {
         stopSmoothProgress()
         lastBuild.status = 'failed'
         lastBuild.error = e.message
         log('构建失败: ' + e.message)
       } finally {
+        if (keystoreTmp) { try { fs.unlinkSync(keystoreTmp) } catch (_) {} }
         building = false
       }
     })()
