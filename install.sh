@@ -31,7 +31,16 @@ safe_rm_home() {
     /|/root|/home|/usr|/var|/etc|/bin|/sbin|/www|/wwwroot|/opt) echo "!! 拒绝删除危险路径: $d"; exit 1 ;;
   esac
   case "$d" in
-    /wwwroot/*|/opt/*|/srv/*|/data/*|/home/*|/volume[0-9]/*) rm -rf "$d" ;;
+    /wwwroot/*|/opt/*|/srv/*|/data/*|/home/*|/volume[0-9]/*)
+      # Docker / 宿主机把安装目录做了 bind mount 时，rm -rf 该目录会报
+      # "Device or resource busy"：此时保留目录本身，只清空里面的内容
+      if awk -v p="$d" '$2==p{found=1} END{exit !found}' /proc/mounts 2>/dev/null; then
+        echo "==> $d 是挂载点，保留目录自身，仅清空内容"
+        find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+      else
+        rm -rf "$d"
+      fi
+      ;;
     *) echo "!! HOME_DIR($d) 不在允许的删除前缀(/wwwroot /opt /srv /data /home /volumeN)，拒绝删除以防误删"; exit 1 ;;
   esac
 }
@@ -395,6 +404,15 @@ install_android_chain() {
     step_done "安装安卓构建链"
     return 0
   fi
+  # Docker 等容器内默认跳过：SDK + JDK 约 2G，首次部署会明显变慢；
+  # 确需在容器里打包 APP 时，加 QMLPARS_INSTALL_ANDROID=1 重新执行
+  if [ -f /.dockerenv ] && [ "${QMLPARS_INSTALL_ANDROID:-0}" != "1" ] && [ "$ANDROID_ONLY" != "1" ]; then
+    step_start "安装安卓构建链"
+    echo "==> 检测到容器环境，默认跳过 Android 构建链（服务可正常运行，仅「APP 打包」不可用）"
+    echo "   如需在容器内打包 APP：QMLPARS_INSTALL_ANDROID=1 bash install.sh"
+    step_done "安装安卓构建链"
+    return 0
+  fi
   step_start "安装安卓构建链（Node≥18 + JDK17 + Android SDK）"
 
   # Node.js ≥18 校验（Capacitor 6 要求）
@@ -614,6 +632,61 @@ configure_mirror() {
     return 0
   fi
   echo "==> 配置国内软件源（清华 / 阿里云）..."
+  # apt update 兜底：镜像源不可用（路径 404 / 网络受限 / 源文件被历史改坏）时
+  # 自动改用官方源重试，避免 set -e 让整轮安装卡在第一步
+  apt_update_safe() {
+    if $PKG_UPDATE; then return 0; fi
+    echo "    !! 镜像源更新失败，改用官方源（deb.debian.org / archive.ubuntu.com）重试..."
+    local codename="${VERSION_CODENAME:-bookworm}"
+    if [ "$ID" = "ubuntu" ]; then
+      if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+        cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu/
+Suites: ${codename} ${codename}-updates ${codename}-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu/
+Suites: ${codename}-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+      else
+        cat > /etc/apt/sources.list <<EOF
+deb http://archive.ubuntu.com/ubuntu/ ${codename} main restricted universe multiverse
+deb http://archive.ubuntu.com/ubuntu/ ${codename}-updates main restricted universe multiverse
+deb http://archive.ubuntu.com/ubuntu/ ${codename}-backports main restricted universe multiverse
+deb http://security.ubuntu.com/ubuntu/ ${codename}-security main restricted universe multiverse
+EOF
+      fi
+    else
+      if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+        cat > /etc/apt/sources.list.d/debian.sources <<EOF
+Types: deb
+URIs: http://deb.debian.org/debian/
+Suites: ${codename} ${codename}-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://deb.debian.org/debian-security/
+Suites: ${codename}-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+      else
+        cat > /etc/apt/sources.list <<EOF
+deb http://deb.debian.org/debian/ ${codename} main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian/ ${codename}-updates main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian-security/ ${codename}-security main contrib non-free non-free-firmware
+EOF
+      fi
+    fi
+    $PKG_UPDATE || echo "    !! 官方源同样不可用，继续安装（后续依赖下载可能失败）"
+    return 0
+  }
   case "$PKG_MGR" in
     apt)
       # 备份原 sources（仅首次）
@@ -626,48 +699,54 @@ configure_mirror() {
       if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
         cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
 Types: deb
-URIs: https://mirrors.tuna.tsinghua.edu.cn/ubuntu/
+URIs: http://mirrors.tuna.tsinghua.edu.cn/ubuntu/
 Suites: ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)} ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-updates ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-backports
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 
 Types: deb
-URIs: https://mirrors.tuna.tsinghua.edu.cn/ubuntu/
+URIs: http://mirrors.tuna.tsinghua.edu.cn/ubuntu/
 Suites: ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
-        $PKG_UPDATE
+        apt_update_safe
         return
       fi
       # Debian 12/13 的 DEB822 格式为 /etc/apt/sources.list.d/debian.sources，
       # 只改传统 sources.list 会被系统忽略；这里同步覆盖
       if [ -f /etc/apt/sources.list.d/debian.sources ]; then
         DEB_VER="${VERSION_CODENAME:-bookworm}"
+        # 备份原始文件，供换源失败时回滚
+        [ -f /etc/apt/sources.list.d/debian.sources.bak ] || cp /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/debian.sources.bak 2>/dev/null || true
+        # 用 http 协议：Debian/Ubuntu 精简镜像常缺 ca-certificates，https 源会整轮失败；
+        # 完整性仍由 Release 签名（debian-archive-keyring）保证
+        # 安全更新是独立仓库 debian-security，Suites 必须是 <代号>-security；
+        # 若把 security 套件挂在 /debian/ 下会 404（Debian 12 实测）
         cat > /etc/apt/sources.list.d/debian.sources <<EOF
 Types: deb
-URIs: https://mirrors.tuna.tsinghua.edu.cn/debian/
+URIs: http://mirrors.tuna.tsinghua.edu.cn/debian/
 Suites: ${DEB_VER} ${DEB_VER}-updates ${DEB_VER}-backports
 Components: main contrib non-free non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 
 Types: deb
-URIs: https://mirrors.tuna.tsinghua.edu.cn/debian/
+URIs: http://mirrors.tuna.tsinghua.edu.cn/debian-security/
 Suites: ${DEB_VER}-security
 Components: main contrib non-free non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
-        $PKG_UPDATE
+        apt_update_safe
         return
       fi
       # 清华源（Ubuntu/Debian 通用，传统 sources.list 格式）
       case "$ID" in
         ubuntu)
           cat > /etc/apt/sources.list <<EOF
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)} main restricted universe multiverse
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-updates main restricted universe multiverse
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-backports main restricted universe multiverse
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-security main restricted universe multiverse
+deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)} main restricted universe multiverse
+deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-updates main restricted universe multiverse
+deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-backports main restricted universe multiverse
+deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ${VERSION_CODENAME:-$(. /etc/os-release; echo $VERSION_CODENAME)}-security main restricted universe multiverse
 EOF
           ;;
         *)
@@ -675,13 +754,14 @@ EOF
           DEB_VER="$(. /etc/os-release; echo $VERSION_CODENAME)"
           [ -z "$DEB_VER" ] && DEB_VER="bookworm"
           cat > /etc/apt/sources.list <<EOF
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ ${DEB_VER} main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ ${DEB_VER}-updates main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ ${DEB_VER}-backports main contrib non-free non-free-firmware
+deb http://mirrors.tuna.tsinghua.edu.cn/debian/ ${DEB_VER} main contrib non-free non-free-firmware
+deb http://mirrors.tuna.tsinghua.edu.cn/debian/ ${DEB_VER}-updates main contrib non-free non-free-firmware
+deb http://mirrors.tuna.tsinghua.edu.cn/debian/ ${DEB_VER}-backports main contrib non-free non-free-firmware
+deb http://mirrors.tuna.tsinghua.edu.cn/debian-security/ ${DEB_VER}-security main contrib non-free non-free-firmware
 EOF
           ;;
       esac
-      $PKG_UPDATE
+      apt_update_safe
       ;;
     dnf|yum)
       if [ "$PKG_MGR" = "dnf" ]; then
@@ -914,6 +994,22 @@ echo "==> 内部监听端口：$PORT"
 #           权限不足 -> 用 root 执行本脚本
 ###########################################################
 step_start "解压安装包到 $HOME_DIR"
+# 精简镜像（如 debian:12-slim）可能既没有 wget 也没有 curl，导致源码下载全部失败；
+# 这里先补齐下载工具，后续 Node.js / 依赖下载也依赖它
+if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
+  echo "==> 系统缺少下载工具，安装 curl / ca-certificates ..."
+  if [ -n "$PKG_INSTALL" ]; then
+    # 先刷新软件包索引：全新系统 / 换源失败过时索引可能为空，
+    # 否则会报 "E: Unable to locate package wget"
+    $PKG_UPDATE >/dev/null 2>&1 || true
+    $PKG_INSTALL curl ca-certificates >/dev/null 2>&1 || $PKG_INSTALL wget >/dev/null 2>&1 || true
+  fi
+  if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
+    echo "!! 未能安装 curl/wget，请先手动安装（apt install -y curl ca-certificates）后重试"
+    exit 1
+  fi
+  echo "==> 下载工具已就绪：$(command -v curl || command -v wget)"
+fi
 if [ -f "$SCRIPT_DIR/$PKG_NAME" ]; then
   echo "==> 检测到本地安装包 $PKG_NAME，解压到 $HOME_DIR"
   safe_rm_home
@@ -1099,19 +1195,21 @@ NODE_BIN="$(command -v node)"
 # 功能    ：先装编译工具（better-sqlite3 需本地编译），再 npm install
 # 出错排查：npm install 失败 -> 看上方错误，检查网络 / 编译环境（g++/make/python3）
 ###########################################################
-step_start "安装编译依赖与 npm 依赖"
-# 原生模块所需系统依赖：
-#  - better-sqlite3 / bcryptjs 编译：python3 + make + g++
-#  - sharp（二维码/图片处理依赖，qr-image 生成二维码也依赖本服务可用）需要 libvips
-echo "==> 安装系统编译依赖（better-sqlite3 / sharp 等原生模块需要）..."
-case "$PKG_MGR" in
-  # 注意：Debian/Ubuntu 无 libvips 虚包，正确包名为 libvips42（运行时）+ libvips-dev（头文件）
-  apt) $PKG_INSTALL python3 make g++ build-essential libvips42 libvips-dev >/dev/null 2>&1 || true ;;
-  dnf|yum) $PKG_INSTALL python3 make gcc-c++ vips vips-devel >/dev/null 2>&1 || true ;;
-  zypper) $PKG_INSTALL python3 make gcc-c++ libvips-devel >/dev/null 2>&1 || true ;;
-  pacman) $PKG_INSTALL python3 make gcc libvips >/dev/null 2>&1 || true ;;
-  apk) $PKG_INSTALL python3 make g++ vips-dev >/dev/null 2>&1 || true ;;
-esac
+step_start "安装 npm 依赖"
+# 依赖以纯 JS + sharp（自带预编译 libvips 二进制）为主，通常不需要本地编译；
+# 若一开始就装 build-essential / libvips-dev，在低配机/容器上会白等十几分钟，
+# 因此改为失败后再补装编译工具重试。
+install_build_deps() {
+  echo "==> npm 安装失败，补装编译依赖后重试（python3 / make / g++ / libvips）..."
+  case "$PKG_MGR" in
+    # 注意：Debian/Ubuntu 无 libvips 虚包，正确包名为 libvips42（运行时）+ libvips-dev（头文件）
+    apt) $PKG_INSTALL python3 make g++ build-essential libvips42 libvips-dev >/dev/null 2>&1 || true ;;
+    dnf|yum) $PKG_INSTALL python3 make gcc-c++ vips vips-devel >/dev/null 2>&1 || true ;;
+    zypper) $PKG_INSTALL python3 make gcc-c++ libvips-devel >/dev/null 2>&1 || true ;;
+    pacman) $PKG_INSTALL python3 make gcc libvips >/dev/null 2>&1 || true ;;
+    apk) $PKG_INSTALL python3 make g++ vips-dev >/dev/null 2>&1 || true ;;
+  esac
+}
 
 echo "==> 安装 npm 依赖（项目运行所需全部依赖，自动下载并部署）..."
 cd "$SRC_DIR"
@@ -1119,9 +1217,8 @@ cd "$SRC_DIR"
 NPM_REGISTRY="https://registry.npmmirror.com"
 npm config set registry "$NPM_REGISTRY" >/dev/null 2>&1 || true
 echo "   npm registry -> $NPM_REGISTRY"
-# better-sqlite3 / sharp 等原生模块预编译二进制走 npmmirror 二进制镜像，避免访问 github 超时
+# sharp 等原生模块预编译二进制走 npmmirror 二进制镜像，避免访问 github 超时
 export npm_config_registry="$NPM_REGISTRY"
-export npm_config_better_sqlite3_binary_host_mirror="https://registry.npmmirror.com/-/binary/"
 export npm_config_sharp_binary_host="https://registry.npmmirror.com/-/binary/sharp"
 export npm_config_sharp_libvips_binary_host="https://registry.npmmirror.com/-/binary/sharp-libvips"
 # 失败自动重试（最多 3 次），--no-audit/--no-fund 减少噪音；用 --omit=dev 仅装生产依赖
@@ -1131,11 +1228,13 @@ for i in $(seq 1 $NPM_TRIES); do
   if npm install --omit=dev --no-audit --no-fund --registry="$NPM_REGISTRY"; then
     echo "   [npm] 安装成功"
     break
-  else
-    echo "   [npm] 第 $i 次失败，等待 3s 后重试..."
-    sleep 3
-    [ "$i" = "$NPM_TRIES" ] && { echo "!! npm install 多次失败，请检查网络或编译环境（g++/make/python3/libvips）"; exit 1; }
   fi
+  if [ "$i" = "$NPM_TRIES" ]; then
+    echo "!! npm install 多次失败，请检查网络或编译环境（g++/make/python3/libvips）"
+    exit 1
+  fi
+  install_build_deps
+  sleep 2
 done
 
 # 校验关键依赖是否就位（缺一个就报错退出，避免部署后功能缺失）
