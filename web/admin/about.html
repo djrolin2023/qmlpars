@@ -50,33 +50,46 @@
         </div>
         <div class="clone-tip">
           <p>以 GitHub 为主仓库、Gitee 为镜像，任选其一克隆即可（内容一致）：</p>
-          <pre class="clone-cmd"># GitHub（推荐）
-git clone https://github.com/djrolin2023/qmlpars.git
-
-# Gitee 镜像（GitHub 访问不便时使用）
-git clone https://gitee.com/dj_rolin/qmlpars.git</pre>
+          <div class="code-tabs" data-tabs="repo">
+            <button type="button" class="code-tab active" data-panel="repo-gh">GitHub</button>
+            <button type="button" class="code-tab" data-panel="repo-gitee">Gitee</button>
+          </div>
+          <div class="code-panel active" id="repo-gh" data-group="repo">
+            <pre class="clone-cmd">git clone https://github.com/djrolin2023/qmlpars.git</pre>
+          </div>
+          <div class="code-panel" id="repo-gitee" data-group="repo">
+            <pre class="clone-cmd">git clone https://gitee.com/dj_rolin/qmlpars.git</pre>
+          </div>
         </div>
       </div>
 
       <div class="panel about-panel">
         <div class="about-section-title">一键部署</div>
         <div class="clone-tip">
-          <p>以 root 在全新系统上执行（自动判断 curl / wget，一行命令完成），
-          脚本会自动识别系统与包管理器、补齐下载工具、安装 Node.js 与依赖，从 Gitee / GitHub 获取最新源码；
-          安装向导可先选「全新使用」或「导入原数据（迁移包）」，结束前自动做健康检查：</p>
-          <pre class="clone-cmd"># 通用（Gitee 镜像，自动判断 curl / wget）
+          <p>以 root 在全新系统上执行，脚本会自动识别系统与包管理器、补齐下载工具、安装 Node.js 与依赖，
+          并获取最新源码；安装向导可先选「全新使用」或「导入原数据（迁移包）」，结束前自动做健康检查。</p>
+          <div class="code-tabs" data-tabs="install">
+            <button type="button" class="code-tab active" data-panel="install-gitee">Gitee（推荐）</button>
+            <button type="button" class="code-tab" data-panel="install-gh">GitHub</button>
+          </div>
+          <div class="code-panel active" id="install-gitee" data-group="install">
+            <pre class="clone-cmd"># 自动判断 curl / wget 后下载并执行
 if command -v curl &gt;/dev/null 2&gt;&amp;1; then
   curl -fsSL -o install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh
 else
   wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh
 fi
-bash install.sh
-
-# 不落地直接运行
-bash &lt;(curl -fsSL https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh)
-
-# GitHub（GitHub 访问正常时用）
-wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh &amp;&amp; bash install.sh</pre>
+bash install.sh</pre>
+          </div>
+          <div class="code-panel" id="install-gh" data-group="install">
+            <pre class="clone-cmd"># 自动判断 curl / wget 后下载并执行
+if command -v curl &gt;/dev/null 2&gt;&amp;1; then
+  curl -fsSL -o install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh
+else
+  wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh
+fi
+bash install.sh</pre>
+          </div>
           <p>无人值守安装可用环境变量：安装目录 <b>QMLPARS_HOME</b>、安装模式
           <b>QMLPARS_INSTALL_MODE</b>（auto / fresh / migrate）、迁移包路径
           <b>QMLPARS_MIGRATE_ZIP</b>、备份密码 <b>QMLPARS_BACKUP_PASSWORD</b>。</p>
@@ -88,7 +101,12 @@ wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/in
         <div class="clone-tip">
           <p>宿主机不需要预装 Node.js：用 <b>debian:12-slim</b> 起容器，进入容器执行同一份 install.sh，
           代码、数据库与上传图片都放在宿主机挂载目录里。</p>
-          <pre class="clone-cmd"># 1) 启动容器（宿主 /docker/qmlpars 挂到容器安装目录）
+          <div class="code-tabs" data-tabs="docker">
+            <button type="button" class="code-tab active" data-panel="docker-run">docker run</button>
+            <button type="button" class="code-tab" data-panel="docker-compose">docker-compose</button>
+          </div>
+          <div class="code-panel active" id="docker-run" data-group="docker">
+            <pre class="clone-cmd"># 1) 启动容器（宿主 /docker/qmlpars 挂到容器安装目录）
 mkdir -p /docker/qmlpars
 docker run -d --name qmlpars --restart unless-stopped \
   -p 7081:7081 -v /docker/qmlpars:/wwwroot/qmlpars \
@@ -100,8 +118,12 @@ docker exec -it qmlpars bash
 apt-get update &amp;&amp; apt-get install -y curl ca-certificates
 wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh &amp;&amp; bash install.sh
 exit</pre>
-          <p>docker-compose 方式（项目名 qmlpars，先建目录 <b>/docker/qmlpars</b>，文件放 /docker/qmlpars/docker-compose.yml）：</p>
-          <pre class="clone-cmd">name: qmlpars
+          </div>
+          <div class="code-panel" id="docker-compose" data-group="docker">
+            <pre class="clone-cmd"># 1) 新建目录并写入 /docker/qmlpars/docker-compose.yml
+mkdir -p /docker/qmlpars &amp;&amp; cd /docker/qmlpars
+cat &gt; docker-compose.yml &lt;&lt;'EOF'
+name: qmlpars
 services:
   qmlpars:
     image: docker.1ms.run/library/debian:12-slim
@@ -112,7 +134,16 @@ services:
     volumes:
       - ./:/wwwroot/qmlpars
     # 已装好就先执行 start.sh 拉起服务，再保持容器不退出
-    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"</pre>
+    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+EOF
+
+# 2) 启动容器并进容器做首次安装
+docker compose up -d
+docker exec -it qmlpars bash
+apt-get update &amp;&amp; apt-get install -y curl ca-certificates
+wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh &amp;&amp; bash install.sh
+exit</pre>
+          </div>
           <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；代码与数据就在宿主 <b>/docker/qmlpars</b>（无需再建 data 子目录），删容器不丢；
           宿主 7081 被占用时改映射，例如 <b>9081:7081</b>；容器重启后 command 会自动通过 start.sh 拉起服务。</p>
         </div>
@@ -215,6 +246,56 @@ services:
       applyBrandLogo(document.getElementById('aboutLogo'), 'icon');
       applyFavicon();
     })();
+
+    // ---- 代码块：tab 切换 + 一键复制 ----
+    document.querySelectorAll('.code-tabs').forEach(function (tabs) {
+      tabs.addEventListener('click', function (e) {
+        const btn = e.target.closest('.code-tab');
+        if (!btn) return;
+        const group = tabs.getAttribute('data-tabs');
+        tabs.querySelectorAll('.code-tab').forEach(function (b) { b.classList.toggle('active', b === btn); });
+        document.querySelectorAll('.code-panel[data-group="' + group + '"]').forEach(function (p) {
+          p.classList.toggle('active', p.id === btn.getAttribute('data-panel'));
+        });
+      });
+    });
+
+    function markCopied(btn) {
+      btn.textContent = '已复制';
+      btn.classList.add('done');
+      setTimeout(function () { btn.textContent = '复制'; btn.classList.remove('done'); }, 1500);
+    }
+    function fallbackCopy(text, done) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      done();
+    }
+    document.querySelectorAll('pre.clone-cmd').forEach(function (pre) {
+      const box = document.createElement('div');
+      box.className = 'code-box';
+      pre.parentNode.insertBefore(box, pre);
+      box.appendChild(pre);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-btn';
+      btn.textContent = '复制';
+      btn.addEventListener('click', function () {
+        const text = pre.innerText;
+        const done = function () { markCopied(btn); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(function () { fallbackCopy(text, done); });
+        } else {
+          fallbackCopy(text, done);
+        }
+      });
+      box.appendChild(btn);
+    });
   </script>
 </body>
 </html>

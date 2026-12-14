@@ -77,3 +77,16 @@
 .up-switch input:focus-visible + .up-switch-track { outline: 2px solid var(--primary); outline-offset: 2px; }
 .up-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: #fff; }
 .up-radio input[type="radio"] { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; }
+
+/* 代码块：tab 切换 + 复制按钮 */
+.code-tabs { display: flex; gap: 8px; margin: 10px 0 8px; flex-wrap: wrap; }
+.code-tab { padding: 5px 12px; font-size: 12.5px; color: var(--muted); background: #16202B; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: .15s; }
+.code-tab:hover { color: var(--text); border-color: #2b3b4d; }
+.code-tab.active { color: #fff; border-color: var(--primary); background: rgba(24,144,255,.14); }
+.code-panel { display: none; }
+.code-panel.active { display: block; }
+.code-box { position: relative; }
+.code-box .clone-cmd { padding-right: 64px; }
+.copy-btn { position: absolute; top: 8px; right: 8px; padding: 3px 10px; font-size: 11.5px; line-height: 1.5; color: var(--muted); background: #16202B; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: .15s; }
+.copy-btn:hover { color: #fff; border-color: var(--primary); }
+.copy-btn.done { color: #52c41a; border-color: #52c41a; }

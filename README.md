@@ -63,7 +63,9 @@
 
 ### 1. 一键安装（全新系统）
 
-在全新系统上以 **root** 执行（自动判断 curl / wget，一行命令完成）：
+在全新系统上以 **root** 执行（脚本自动判断 curl / wget，一行命令完成）。
+
+**Gitee（推荐）**
 
 ```bash
 if command -v curl >/dev/null 2>&1; then
@@ -74,13 +76,22 @@ fi
 bash install.sh
 ```
 
-也可以不落地直接运行：
+**GitHub**
+
+```bash
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL -o install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh
+else
+  wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh
+fi
+bash install.sh
+```
+
+也可以不落地直接运行（Gitee）：
 
 ```bash
 bash <(curl -fsSL https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh)
 ```
-
-GitHub 地址（GitHub 访问正常时用）：`https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh`
 
 > **系统里连 wget / curl 都没有？** 精简版 Debian / Ubuntu / 容器镜像常见，先装一个再跑上面的命令：
 >
