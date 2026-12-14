@@ -192,10 +192,17 @@
           upLoading.style.display = 'none'
           upResult.style.display = 'block'
           upCurrent.textContent = r.current || '未知'
-          upLatest.textContent = r.hasUpdate ? ('更新可用（落后 ' + (r.behind || 0) + ' 个提交）') : (r.current || '未知')
+          const latestTxt = (r.latest && r.latest !== r.current) ? ('V' + r.latest) : (r.latest || r.current || '未知')
+          upLatest.textContent = r.hasUpdate
+            ? (latestTxt + (r.behind ? '（落后 ' + r.behind + ' 个提交）' : ''))
+            : latestTxt
           upRemoteRow.style.display = r.remote ? 'flex' : 'none'
           upRemote.textContent = r.remote || '—'
           upNotes.textContent = r.notes || (r.hasUpdate ? '' : '已是最新版本')
+          if (r.reachable === false) {
+            upError.style.display = 'block'
+            upError.textContent = r.error || '无法连接更新源，请检查服务器能否访问 Gitee / GitHub'
+          }
           const tip = document.getElementById('upgrade-tip')
           if (tip) tip.style.display = r.hasUpdate ? 'block' : 'none'
           if (r.hasUpdate) upBtn.style.display = 'inline-block'

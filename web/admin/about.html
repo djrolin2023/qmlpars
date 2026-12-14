@@ -98,6 +98,7 @@ wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/in
           <div class="about-feat"><b>后端未能在 127.0.0.1:端口 响应</b><span>服务没真正启动。按提示查看 systemd 或 PM2 日志，常见原因是端口占用或依赖不完整。</span></div>
           <div class="about-feat"><b>迁移包导入密码错误</b><span>输入密码与打包时不一致。用 QMLPARS_BACKUP_PASSWORD=你的密码 bash install.sh 重跑。</span></div>
           <div class="about-feat"><b>群晖无法自动安装 Node.js</b><span>DSM 没有 apt / yum。在套件中心或 Entware 安装 Node.js ≥ 22.5 后重跑安装脚本。</span></div>
+          <div class="about-feat"><b>检查更新没反应 / 显示已是最新</b><span>旧版升级依赖 git 仓库与 SSH 密钥，源码包安装（无 .git）会误判。最新代码改为按远端 version.json 判断并下载源码包覆盖升级。</span></div>
         </div>
       </div>
 

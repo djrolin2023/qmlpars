@@ -1,10 +1,14 @@
-// 系统在线升级（基于 git 拉取，GitHub 为主、Gitee 为备用）
+// 系统在线升级（GitHub 为主、Gitee 为备用）
 // 升级策略：
-//   1) 检测：git fetch 主远端 -> 比对本地 HEAD 与 origin/main 的落后提交数，>0 即有更新
-//   2) 升级：git stash（保留本地改动）-> git pull -> git stash pop -> npm install -> 重启
-// 所有 git 命令以参数数组方式调用（execFileSync），避免 shell 注入；接口需管理员鉴权。
+//   1) 检测：git fetch 主远端 -> 比对本地 HEAD 与 origin/main 的落后提交数；
+//      安装目录没有 .git（用源码包/install.sh 安装）时，改为比对远端 version.json 的版本号
+//   2) 升级：有 .git 时走 git stash -> pull -> stash pop；
+//      没有 .git 时下载远端源码归档包覆盖代码（自动排除 data / uploads / .env 等运行数据）
+//   3) 两种方式都会 npm install 后重启进程
+// 所有命令以参数数组方式调用（execFileSync），避免 shell 注入；接口需管理员鉴权。
 module.exports = function (ctx) {
   const fs = require('fs')
+  const os = require('os')
   const path = require('path')
   const { execFileSync } = require('child_process')
   const { router, roleGate } = ctx
@@ -39,9 +43,19 @@ module.exports = function (ctx) {
   }
   const BRANCH = 'main'
   const GH_REMOTE = 'origin'        // 默认 origin = GitHub
-  const GH_URL = 'git@github.com:djrolin2023/qmlpars.git'
+  // 统一使用 HTTPS：源码包安装的服务器通常没有 SSH 私钥，用 git@ 地址必然失败
+  const GH_URL = 'https://github.com/djrolin2023/qmlpars.git'
   const GITEE_REMOTE = 'gitee'
-  const GITEE_URL = 'git@gitee.com:dj_rolin/qmlpars.git'
+  const GITEE_URL = 'https://gitee.com/dj_rolin/qmlpars.git'
+  // 无 git 仓库时的兜底：远端版本号 + 源码归档包
+  const VERSION_URLS = {
+    gitee: 'https://gitee.com/dj_rolin/qmlpars/raw/main/version.json',
+    github: 'https://raw.githubusercontent.com/djrolin2023/qmlpars/main/version.json'
+  }
+  const ARCHIVE_URLS = {
+    gitee: 'https://gitee.com/dj_rolin/qmlpars/repository/archive/main.tar.gz',
+    github: 'https://github.com/djrolin2023/qmlpars/archive/refs/heads/main.tar.gz'
+  }
 
   function readLocalVersion() {
     try {
@@ -58,7 +72,8 @@ module.exports = function (ctx) {
       .trim()
   }
 
-  // 确保存在可用的远端（主用 origin，不可达则追加 gitee 备用）
+  // 确保存在可用的远端（主用 origin，不可达则追加 gitee 备用）；
+  // 若远端是旧脚本写入的 git@ SSH 地址，统一改回 HTTPS，避免没有密钥的机器永远拉不动
   function ensureRemotes() {
     let remotes = ''
     try { remotes = runGit(['remote']) } catch (e) { remotes = '' }
@@ -69,6 +84,12 @@ module.exports = function (ctx) {
     }
     if (!list.includes(GITEE_REMOTE)) {
       try { runGit(['remote', 'add', GITEE_REMOTE, GITEE_URL]) } catch (e) {}
+    }
+    for (const [name, url] of [[GH_REMOTE, GH_URL], [GITEE_REMOTE, GITEE_URL]]) {
+      try {
+        const cur = runGit(['remote', 'get-url', name])
+        if (cur && /^git@/.test(cur)) runGit(['remote', 'set-url', name, url])
+      } catch (e) {}
     }
   }
 
@@ -105,9 +126,36 @@ module.exports = function (ctx) {
     }
   }
 
+  // 安装目录是否是 git 工作副本（install.sh 用源码包安装时没有 .git）
+  function isGitRepo() {
+    try { return fs.statSync(path.join(ROOT, '.git')).isDirectory() } catch (e) { return false }
+  }
+
+  // 版本号比较：a>b 返回 1，相等 0，a<b 返回 -1
+  function cmpVersion(a, b) {
+    const pa = String(a || '').split('.').map(n => parseInt(n, 10) || 0)
+    const pb = String(b || '').split('.').map(n => parseInt(n, 10) || 0)
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0)
+      if (d) return d > 0 ? 1 : -1
+    }
+    return 0
+  }
+
+  // 读取远端 version.json（无需 git，走 HTTPS），用于无 .git 或 fetch 失败时判断版本
+  async function fetchRemoteVersion(source) {
+    const key = source === 'gitee' ? 'gitee' : 'github'
+    const r = await fetch(VERSION_URLS[key], { signal: AbortSignal.timeout(15000) })
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    const j = await r.json()
+    return { version: j.version || '', updatedAt: j.updatedAt || '' }
+  }
+
   // ---------- 检测是否有更新 ----------
-  router.get('/api/admin/upgrade/check', ...roleGate('admin'), (req, res) => {
+  router.get('/api/admin/upgrade/check', ...roleGate('admin'), async (req, res) => {
     const local = readLocalVersion()
+    const source = req.query.source === 'gitee' ? 'gitee' : 'github'
+    const wantRemote = resolveRemote(source)
     let result = {
       success: true,
       current: local.version,
@@ -116,46 +164,134 @@ module.exports = function (ctx) {
       behind: 0,
       latest: local.version,
       notes: '',
-      remote: '',
+      remote: remoteLabel(wantRemote),
+      reachable: true,
+      method: isGitRepo() ? 'git' : 'archive',
       checkedAt: new Date().toISOString()
     }
+
+    // 1) 远端版本号（HTTPS，无需 git；网络不通则标记不可达）
+    let remoteVer = null
     try {
-      ensureRemotes()
-      const wantRemote = resolveRemote(req.query.source)
-      const remote = tryFetch(wantRemote)
-      if (!remote) {
-        // 所选来源不可达：返回无更新（网络问题），不报错打断前端
-        result.remote = remoteLabel(wantRemote)
-        return res.json(result)
-      }
-      const behind = behindCount(remote)
-      const infoDate = remoteCommitDate(remote)
-      result.remote = remoteLabel(remote)
-      result.behind = behind
-      result.hasUpdate = behind > 0
-      result.latest = local.version // 真实版本号仍取本地 version.json（远端版本需拉取后更新）
-      const verLabel = '乾明车辆识别系统 V' + (local.version || '?')
-      const dateLabel = '最后更新于 ' + (infoDate || local.updatedAt || '未知')
-      result.notes = verLabel + '\n' + dateLabel
+      remoteVer = await fetchRemoteVersion(source)
     } catch (e) {
-      // 检测失败不阻断，仅返回无更新
-      result.error = e.message
+      result.reachable = false
+      result.error = '无法连接 ' + remoteLabel(wantRemote) + '：' + e.message
     }
+
+    // 2) git 工作副本：再比对落后提交数（能拿到更精确的“落后 N 个提交”）
+    if (result.method === 'git') {
+      try {
+        ensureRemotes()
+        const remote = tryFetch(wantRemote)
+        if (remote) {
+          result.behind = behindCount(remote)
+          result.remote = remoteLabel(remote)
+        }
+      } catch (e) { /* 拉取失败不影响按版本号判断 */ }
+    }
+
+    if (remoteVer && remoteVer.version) {
+      result.latest = remoteVer.version
+      result.hasUpdate = result.behind > 0 || cmpVersion(remoteVer.version, local.version) > 0
+      result.notes = '乾明车辆识别系统 V' + remoteVer.version +
+        (remoteVer.updatedAt ? '\n最后更新于 ' + remoteVer.updatedAt : '')
+      result.method = result.method === 'git' ? 'git' : 'archive'
+    } else if (!result.hasUpdate) {
+      result.notes = '暂时无法获取远端版本信息，请检查服务器能否访问 Gitee / GitHub'
+    }
+    if (!result.hasUpdate && result.reachable) result.notes = result.notes || '已是最新版本'
     res.json(result)
   })
 
   // ---------- 执行升级 ----------
+  // 无 git 仓库（源码包安装）时的升级：下载远端源码归档包，覆盖代码但保留运行数据
+  async function archiveUpgrade(source, local) {
+    const key = source === 'gitee' ? 'gitee' : 'github'
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qmlpars-upgrade-'))
+    try {
+      // 1) 下载源码归档
+      const tarFile = path.join(tmp, 'src.tar.gz')
+      const r = await fetch(ARCHIVE_URLS[key], { signal: AbortSignal.timeout(180000) })
+      if (!r.ok) throw new Error('下载源码包失败：HTTP ' + r.status)
+      fs.writeFileSync(tarFile, Buffer.from(await r.arrayBuffer()))
+
+      // 2) 解压并定位真实源码根目录（归档包通常带一层 qmlpars-main/）
+      const outDir = path.join(tmp, 'src')
+      fs.mkdirSync(outDir, { recursive: true })
+      execFileSync('tar', ['xzf', tarFile, '-C', outDir], { timeout: 120000 })
+      let inner = outDir
+      if (!fs.existsSync(path.join(inner, 'index.js'))) {
+        const sub = fs.readdirSync(outDir).map(n => path.join(outDir, n))
+          .find(d => fs.existsSync(path.join(d, 'index.js')))
+        if (!sub) throw new Error('源码包结构异常：未找到 index.js')
+        inner = sub
+      }
+
+      // 3) 升级前自动快照数据库
+      autoBackupDb()
+
+      // 4) 覆盖代码到安装目录：排除数据库/上传图片/.env 等运行数据
+      const stage = path.join(tmp, 'stage.tar.gz')
+      execFileSync('tar', [
+        'czf', stage, '-C', inner,
+        '--exclude=./data', '--exclude=./uploads', '--exclude=./node_modules',
+        '--exclude=./.env', '--exclude=./logs', '--exclude=./web/backup', '.'
+      ], { timeout: 120000 })
+      execFileSync('tar', ['xzf', stage, '-C', ROOT], { timeout: 120000 })
+
+      // 5) 依赖可能有变化，重装一次（失败不阻断重启）
+      try {
+        execFileSync('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'],
+          { cwd: ROOT, timeout: 300000, stdio: 'ignore' })
+      } catch (e) { /* npm 安装失败不阻断重启 */ }
+
+      const now = readLocalVersion()
+      if (local.version && cmpVersion(now.version, local.version) <= 0) {
+        throw new Error('源码包版本未变化（' + now.version + '），请稍后重试')
+      }
+      return now
+    } finally {
+      try { fs.rmSync(tmp, { recursive: true, force: true }) } catch (e) {}
+    }
+  }
+
   router.post('/api/admin/upgrade/do', ...roleGate('admin'), async (req, res) => {
-    // 先尝试 stash + pull；若已是最新则直接返回
+    const source = (req.body && req.body.source) === 'gitee' ? 'gitee' : 'github'
+    const wantRemote = resolveRemote(source)
+    const local = readLocalVersion()
+
+    // 没有 .git：源码包安装，按“下载归档包覆盖代码”的方式升级
+    if (!isGitRepo()) {
+      try {
+        const remote = await fetchRemoteVersion(source).catch(() => null)
+        if (remote && remote.version && cmpVersion(remote.version, local.version) <= 0) {
+          return res.json({ success: true, message: '已经是最新版本（' + local.version + '），无需升级', restarted: false })
+        }
+        const ver = await archiveUpgrade(source, local)
+        res.json({
+          success: true,
+          message: '升级完成（' + local.version + ' → ' + ver.version + '），系统将在数秒后自动重启，请刷新重新登录',
+          restarted: true
+        })
+        setTimeout(() => { try { process.exit(0) } catch (e) {} }, 1500)
+      } catch (e) {
+        res.status(500).json({ success: false, message: '升级失败：' + e.message })
+      }
+      return
+    }
+
+    // 有 .git：走原有 stash + pull 流程
     try {
       ensureRemotes()
-      const wantRemote = resolveRemote((req.body && req.body.source) || '')
       const remote = tryFetch(wantRemote)
       if (!remote) {
-        return res.status(502).json({ success: false, message: '无法连接所选的 ' + remoteLabel(wantRemote) + '，请检查服务器网络或 SSH 密钥，或改用另一来源' })
+        return res.status(502).json({ success: false, message: '无法连接所选的 ' + remoteLabel(wantRemote) + '，请检查服务器网络后重试，或改用另一来源' })
       }
       const behind = behindCount(remote)
-      if (behind <= 0) {
+      const remoteVer = await fetchRemoteVersion(source).catch(() => null)
+      const newerByVersion = remoteVer && remoteVer.version && cmpVersion(remoteVer.version, local.version) > 0
+      if (behind <= 0 && !newerByVersion) {
         return res.json({ success: true, message: '已经是最新版本，无需升级', restarted: false })
       }
 
