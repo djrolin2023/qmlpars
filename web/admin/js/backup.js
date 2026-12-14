@@ -68,21 +68,46 @@ async function createBackup(pwd, mode) {
   }
 }
 
-// 上传选中文件并返回临时文件名
-async function uploadSelected() {
-  const fileInput = document.getElementById('bk-file');
-  const f = fileInput.files[0];
-  if (!f) throw new Error('请先选择备份文件');
-  const fd = new FormData();
-  fd.append('file', f);
-  const r = await api('/api/admin/backup/upload', { method: 'POST', body: fd, noJson: true });
-  return r.file;
+// 上传选中文件并返回临时文件名（带进度回调：迁移包动辄上百 MB，fetch 没有上传进度）
+function uploadSelectedWithProgress(onProgress) {
+  return new Promise((resolve, reject) => {
+    const fileInput = document.getElementById('bk-file');
+    const f = fileInput && fileInput.files && fileInput.files[0];
+    if (!f) { reject(new Error('请先选择备份文件')); return; }
+    const fd = new FormData();
+    fd.append('file', f, f.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', API + '/api/admin/backup/upload');
+    const h = authHeaders();
+    Object.keys(h).forEach(k => xhr.setRequestHeader(k, h[k]));
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && typeof onProgress === 'function') {
+        onProgress(Math.min(99, Math.round(e.loaded / e.total * 100)));
+      }
+    };
+    xhr.onerror = () => reject(new Error('上传失败：网络异常'));
+    xhr.onabort = () => reject(new Error('上传已取消'));
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText || 'null'); } catch (_) {}
+      if (xhr.status === 401) { doLogout(); reject(new Error('未授权，请重新登录')); return; }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error((data && (data.error || data.message)) || ('上传失败 ' + xhr.status)));
+        return;
+      }
+      if (!data || !data.file) { reject(new Error('上传返回异常')); return; }
+      if (typeof onProgress === 'function') onProgress(100);
+      resolve(data.file);
+    };
+    xhr.send(fd);
+  });
 }
 
 async function restoreBackup(fileName, password) {
   const btn = document.getElementById('rs-ok');
   btn.disabled = true;
   btn.textContent = '恢复中...';
+  try { document.getElementById('rs-restore-tip').textContent = '正在恢复数据，请勿关闭页面…'; } catch (_) {}
   try {
     const r = await api('/api/admin/backup/restore', { method: 'POST', body: JSON.stringify({ file: fileName, password: password }) });
     toast(r.message || '恢复成功', 'success');
@@ -91,9 +116,17 @@ async function restoreBackup(fileName, password) {
       try { location.replace('login.html'); } catch (e) {}
     }, 4000);
   } catch (e) {
+    // 恢复过程中服务会重启，fetch 可能直接断连：按“已恢复、正在重启”处理
+    if (isNetworkError(e)) {
+      toast('数据已恢复，服务正在重启，请稍后重新登录', 'success');
+      try { document.getElementById('rs-restore-tip').textContent = '数据已恢复，服务正在重启…'; } catch (_) {}
+      setTimeout(() => { try { location.replace('login.html'); } catch (_) {} }, 6000);
+      return;
+    }
     toast(e.message, 'error');
     btn.disabled = false;
     btn.textContent = '确认恢复';
+    try { document.getElementById('rs-restore-tip').textContent = ''; } catch (_) {}
   }
 }
 
@@ -212,13 +245,31 @@ function initBackup() {
   // 恢复：上传文件方式
   document.getElementById('btn-restore').addEventListener('click', () => showRestoreModal(null));
   document.getElementById('rs-ok').addEventListener('click', async () => {
+    const btn = document.getElementById('rs-ok');
+    if (btn.disabled) return;
+    const tip = document.getElementById('rs-restore-tip');
+    const pwd = document.getElementById('bk-restore-pwd').value;
     try {
       let fileName = pendingRestoreFile;
-      if (!fileName) fileName = await uploadSelected();
-      const pwd = document.getElementById('bk-restore-pwd').value;
+      if (!fileName) {
+        // 先上传再恢复：大文件上传期间给出实时进度，否则页面看起来“没反应”
+        btn.disabled = true;
+        btn.textContent = '上传中 0%…';
+        if (tip) tip.textContent = '正在上传备份文件，请勿关闭页面…';
+        fileName = await uploadSelectedWithProgress(pct => {
+          btn.textContent = '上传中 ' + pct + '%…';
+          if (tip) tip.textContent = '正在上传备份文件 ' + pct + '%（文件较大时需要一些时间）';
+        });
+        btn.disabled = false;
+        btn.textContent = '确认恢复';
+        if (tip) tip.textContent = '';
+      }
       await restoreBackup(fileName, pwd);
     } catch (e) {
       toast(e.message, 'error');
+      btn.disabled = false;
+      btn.textContent = '确认恢复';
+      if (tip) tip.textContent = '';
     }
   });
 
