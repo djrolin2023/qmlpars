@@ -110,10 +110,10 @@ services:
     ports:
       - "7081:7081"
     volumes:
-      - ./data:/wwwroot/qmlpars
+      - ./:/wwwroot/qmlpars
     # 已装好就先执行 start.sh 拉起服务，再保持容器不退出
     command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"</pre>
-          <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；数据在宿主 <b>./data</b>，删容器不丢；
+          <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；代码与数据就在宿主 <b>/docker/qmlpars</b>（无需再建 data 子目录），删容器不丢；
           宿主 7081 被占用时改映射，例如 <b>9081:7081</b>；容器重启后 command 会自动通过 start.sh 拉起服务。</p>
         </div>
       </div>

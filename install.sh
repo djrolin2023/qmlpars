@@ -41,6 +41,15 @@ safe_rm_home() {
   esac
   case "$d" in
     /wwwroot/*|/opt/*|/srv/*|/data/*|/home/*|/volume[0-9]/*)
+      # compose 部署时 docker-compose.yml 就放在安装目录里，清空前先收起来，装完再放回
+      local compose_keep=""
+      if [ -d "$d" ]; then
+        for f in "$d/docker-compose.yml" "$d/docker-compose.yaml" "$d/compose.yml" "$d/compose.yaml"; do
+          [ -f "$f" ] || continue
+          [ -n "$compose_keep" ] || compose_keep="$(mktemp -d /tmp/qmlpars-compose-XXXXXX)"
+          cp -f "$f" "$compose_keep"/ 2>/dev/null || true
+        done
+      fi
       # Docker / 宿主机把安装目录做了 bind mount 时，rm -rf 该目录会报
       # "Device or resource busy"：此时保留目录本身，只清空里面的内容
       if awk -v p="$d" '$2==p{found=1} END{exit !found}' /proc/mounts 2>/dev/null; then
@@ -60,6 +69,12 @@ safe_rm_home() {
         find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
       else
         rm -rf "$d"
+      fi
+      if [ -n "$compose_keep" ] && [ -d "$compose_keep" ]; then
+        mkdir -p "$d"
+        cp -f "$compose_keep"/* "$d"/ 2>/dev/null || true
+        rm -rf "$compose_keep" 2>/dev/null || true
+        echo "==> 已保留安装目录中的 docker-compose 文件"
       fi
       ;;
     *) echo "!! HOME_DIR($d) 不在允许的删除前缀(/wwwroot /opt /srv /data /home /volumeN)，拒绝删除以防误删"; exit 1 ;;

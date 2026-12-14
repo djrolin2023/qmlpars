@@ -227,7 +227,7 @@ services:
     ports:
       - "7081:7081"
     volumes:
-      - ./data:/wwwroot/qmlpars
+      - ./:/wwwroot/qmlpars
     # 已装好就先执行 start.sh 拉起服务，然后保持容器不退出
     command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
 EOF
@@ -245,7 +245,7 @@ exit
 ```
 
 - 首次安装完成后服务已在容器内运行；之后再执行 `docker compose restart`，`command` 会自动调用 `start.sh` 把服务拉起来。
-- 数据目录是宿主机的 `/docker/qmlpars/data`（数据库 `data/vehicles.db`、上传图片 `uploads/`），删容器不会丢数据。
+- 代码、数据库、上传图片和 `docker-compose.yml` 都在宿主机 `/docker/qmlpars` 里（数据库 `data/vehicles.db`、上传图片 `uploads/`），删容器不会丢数据；重新安装清空目录时脚本会自动保留 `docker-compose.yml`。
 - 宿主 7081 被占用时改映射即可，例如 `- "9081:7081"`（容器内端口保持 7081），访问换成 `http://服务器IP:9081/admin`。
 - 升级直接在后台「版本更新」点「立即升级」：无需容器内有 git，会下载源码包覆盖代码并保留 `data/`、`uploads/`、`.env`，随后服务自动重启。
 - 自检：`docker ps` 看到 `qmlpars` 为 `Up`，`curl -I http://127.0.0.1:7081/` 返回 200 即正常；日志用 `docker exec -it qmlpars qm` 打开控制面板查看。
