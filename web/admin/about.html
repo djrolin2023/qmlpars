@@ -28,7 +28,7 @@
           <div class="about-item"><span class="about-k">数据存储</span><span class="about-v">SQLite（node:sqlite 嵌入式，data/vehicles.db）</span></div>
           <div class="about-item"><span class="about-k">识别通道</span><span class="about-v">腾讯云（优先）/ 百度 / 阿里云 / 华为云 / 自定义接口</span></div>
           <div class="about-item"><span class="about-k">移动端</span><span class="about-v">安卓 APP（Capacitor）+ H5 / 微信</span></div>
-          <div class="about-item"><span class="about-k">部署方式</span><span class="about-v">install.sh 一键部署（Debian / Ubuntu / CentOS 等 Linux）</span></div>
+          <div class="about-item"><span class="about-k">部署方式</span><span class="about-v">install.sh 一键部署（Debian / Ubuntu / CentOS 等 Linux）、Docker / docker-compose（debian:12-slim）</span></div>
           <div class="about-item"><span class="about-k">开源协议</span><span class="about-v">AGPL-3.0</span></div>
         </div>
       </div>
@@ -80,6 +80,41 @@ wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/in
           <p>无人值守安装可用环境变量：安装目录 <b>QMLPARS_HOME</b>、安装模式
           <b>QMLPARS_INSTALL_MODE</b>（auto / fresh / migrate）、迁移包路径
           <b>QMLPARS_MIGRATE_ZIP</b>、备份密码 <b>QMLPARS_BACKUP_PASSWORD</b>。</p>
+        </div>
+      </div>
+
+      <div class="panel about-panel">
+        <div class="about-section-title">Docker 部署</div>
+        <div class="clone-tip">
+          <p>宿主机不需要预装 Node.js：用 <b>debian:12-slim</b> 起容器，进入容器执行同一份 install.sh，
+          代码、数据库与上传图片都放在宿主机挂载目录里。</p>
+          <pre class="clone-cmd"># 1) 启动容器（宿主 /opt/qmlpars 挂到容器安装目录）
+mkdir -p /opt/qmlpars
+docker run -d --name qmlpars --restart unless-stopped \
+  -p 7081:7081 -v /opt/qmlpars:/wwwroot/qmlpars \
+  --entrypoint bash docker.1ms.run/library/debian:12-slim \
+  -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+
+# 2) 进容器执行一键安装
+docker exec -it qmlpars bash
+apt-get update &amp;&amp; apt-get install -y curl ca-certificates
+wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh &amp;&amp; bash install.sh
+exit</pre>
+          <p>docker-compose 方式（项目名 qmlpars，文件放 /opt/qmlpars/docker-compose.yml）：</p>
+          <pre class="clone-cmd">name: qmlpars
+services:
+  qmlpars:
+    image: docker.1ms.run/library/debian:12-slim
+    container_name: qmlpars
+    restart: unless-stopped
+    ports:
+      - "7081:7081"
+    volumes:
+      - ./data:/wwwroot/qmlpars
+    # 容器内没有 systemd：已装好就先拉起服务（PM2），再保持容器不退出
+    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"</pre>
+          <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；数据在宿主 <b>./data</b>，删容器不丢；
+          宿主 7081 被占用时改映射，例如 <b>9081:7081</b>；容器重启后 command 会自动通过 start.sh 拉起服务。</p>
         </div>
       </div>
 

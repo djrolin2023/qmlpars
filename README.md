@@ -183,6 +183,73 @@ pm2 restart qmlpars   # 完全重启
 
 > 如果机器上已有旧版 Node 且不能升级，项目实际需要 Node `>=22.5`（`node:sqlite`）。这种情况下请单独安装 Node 22 并调整 PATH，再执行安装脚本。
 
+### 5. Docker / docker-compose 部署（从零开始）
+
+适合不想在宿主机装任何运行环境的情况：容器用 `debian:12-slim`，进入容器执行同一份 `install.sh`，代码与数据都放在宿主目录里。
+
+#### 方式 A：docker run
+
+```bash
+# 1) 宿主机建数据目录（代码、数据库、上传图片都会落在这里）
+mkdir -p /opt/qmlpars
+
+# 2) 启动容器：映射 7081 端口，并把宿主目录挂到容器内的安装目录
+docker run -d --name qmlpars \
+  --restart unless-stopped \
+  -p 7081:7081 \
+  -v /opt/qmlpars:/wwwroot/qmlpars \
+  --entrypoint bash \
+  docker.1ms.run/library/debian:12-slim \
+  -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+
+# 3) 进容器执行一键安装（脚本会自动补 curl、装 Node 22 与依赖、初始化数据库并启动服务）
+docker exec -it qmlpars bash
+apt-get update && apt-get install -y curl ca-certificates
+wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
+exit
+```
+
+安装完成后浏览器打开 `http://服务器IP:7081/admin`，默认账号 `admin`（密码是安装时设置的）。
+容器重启时会自动执行 `start.sh` 把服务拉起（首次安装前目录为空，则只是保持容器存活）。
+
+#### 方式 B：docker-compose（推荐，项目名 qmlpars）
+
+宿主机新建 `/opt/qmlpars/docker-compose.yml`：
+
+```yaml
+name: qmlpars
+
+services:
+  qmlpars:
+    image: docker.1ms.run/library/debian:12-slim
+    container_name: qmlpars
+    restart: unless-stopped
+    ports:
+      - "7081:7081"
+    volumes:
+      - ./data:/wwwroot/qmlpars
+    # 容器内没有 systemd：已装好就直接用 start.sh（PM2）拉起服务，然后保持容器不退出
+    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+```
+
+然后：
+
+```bash
+cd /opt/qmlpars
+docker compose up -d          # 启动容器
+docker exec -it qmlpars bash  # 进容器做首次安装
+apt-get update && apt-get install -y curl ca-certificates
+wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
+exit
+```
+
+- 首次安装完成后服务已在容器内运行；之后再执行 `docker compose restart`，`command` 会自动调用 `start.sh` 把服务拉起来。
+- 数据目录是宿主机的 `/opt/qmlpars/data`（数据库 `data/vehicles.db`、上传图片 `uploads/`），删容器不会丢数据。
+- 宿主 7081 被占用时改映射即可，例如 `- "9081:7081"`（容器内端口保持 7081），访问换成 `http://服务器IP:9081/admin`。
+- 升级直接在后台「版本更新」点「立即升级」：无需容器内有 git，会下载源码包覆盖代码并保留 `data/`、`uploads/`、`.env`，PM2 自动重启。
+- 自检：`docker ps` 看到 `qmlpars` 为 `Up`，`curl -I http://127.0.0.1:7081/` 返回 200 即正常；日志用 `docker exec qmlpars bash -lc 'pm2 logs qmlpars --lines 50'`。
+- 需要在宿主机用域名/HTTPS 访问时，按上节的方式把 nginx 反代到 `http://127.0.0.1:7081`。
+
 ---
 
 ## 配置说明
