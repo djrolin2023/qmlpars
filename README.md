@@ -23,7 +23,7 @@
 - **OCR 识别**：百度 / 腾讯车牌识别 API（后台可配置，支持双引擎）
 - **前端**：原生 HTML/CSS/JS，无构建步骤
 - **APP 打包**：Capacitor + Android（Gradle 构建，自动生成图标与启动图）
-- **进程管理**：systemd 环境由 `install.sh` 自动注册 `qmlpars.service`（开机自启、崩溃自拉起）；群晖/容器等非 systemd 环境使用 `start.sh` + PM2
+- **进程管理**：systemd 环境由 `install.sh` 自动注册 `qmlpars.service`（开机自启、崩溃自拉起）；容器等非 systemd 环境使用 `start.sh` + PM2
 
 ---
 
@@ -63,7 +63,7 @@
 
 ### 1. 一键安装（全新系统）
 
-在全新系统上以 **root** 执行（自动判断 curl / wget，与宝塔面板的安装方式一致）：
+在全新系统上以 **root** 执行（自动判断 curl / wget，一行命令完成）：
 
 ```bash
 if command -v curl >/dev/null 2>&1; then
@@ -97,11 +97,11 @@ GitHub 地址（GitHub 访问正常时用）：`https://raw.githubusercontent.co
 - Debian 12 / Ubuntu 的软件源自动换成国内镜像（清华 / 阿里云），换源失败自动回退官方源
 - 自动安装 Node.js ≥ 22.5（NodeSource 源失败时回退下载官方二进制包）
 - 自动安装 npm 依赖（失败自动补装 g++ / make / python3 / libvips 后重试）、PM2
-- 安装目录是挂载点（Docker bind mount / 群晖）时只清空内容，不会报 `Device or resource busy`
+- 安装目录是挂载点（Docker bind mount 等）时只清空内容，不会报 `Device or resource busy`
 - 结束前自动做健康检查（访问 `http://127.0.0.1:端口/`），服务没起来会直接报错并给出排查命令，不会“假成功”
 - 非 root 执行、端口被占用、Node 版本过低等情况会给出明确中文提示
 
-`install.sh` 还会初始化数据库、设置管理员密码并启动服务。脚本**不再询问域名，也不配置 nginx / HTTPS 证书**，支持 Debian、Ubuntu、CentOS 等标准发行版；群晖 DSM 也可执行，但需先自行安装 Node.js ≥ 22.5（缺失依赖会给出提示）。
+`install.sh` 还会初始化数据库、设置管理员密码并启动服务。脚本**不再询问域名，也不配置 nginx / HTTPS 证书**，支持 Debian、Ubuntu、CentOS 等标准发行版；没有包管理器的精简系统也可执行，但需先自行安装 Node.js ≥ 22.5（缺失依赖会给出提示）。
 
 - 交互安装：先选择「全新使用 / 导入原数据」，再设置安装目录（可用 `QMLPARS_HOME` 预设）、内部端口、管理员密码。
 - 非交互安装：使用默认端口 `7081` 和默认密码 `admin123456`；可用 `QMLPARS_INSTALL_MODE=fresh|migrate` 指定安装模式。
@@ -116,7 +116,7 @@ GitHub 地址（GitHub 访问正常时用）：`https://raw.githubusercontent.co
 安装脚本只保证服务本体可用。对外域名、反向代理和 HTTPS 证书请按需配置：
 
 - 系统地址：登录后台「系统设置」填写 `BASE_URL`，APP 打包页会自动读取它作为服务器地址。
-- 反向代理 / HTTPS：使用后台「域名证书」面板，或群晖 DSM 反向代理、Nginx、Cloudflare Tunnel 等外部能力。
+- 反向代理 / HTTPS：使用后台「域名证书」面板，或 Nginx、Cloudflare Tunnel 等外部反向代理。
 
 ### 3. 启动服务
 
@@ -138,9 +138,9 @@ pm2 restart qmlpars   # 完全重启
 > 注意：本环境若直接执行 `node index.js` 可能因 `LD_LIBRARY_PATH` 指向错误 `libstdc++` 而报
 > `GLIBCXX_3.4.xx not found`。请始终使用 `bash start.sh`，或在命令前加 `env -u LD_LIBRARY_PATH`。
 
-### 4. 已有宝塔 / 1Panel / 部分环境的安装
+### 4. 已有 Web 服务环境的安装
 
-如果机器已经装了宝塔、1Panel、nginx、MySQL、PHP 或其他 Node 服务，不需要重装系统，按下面方式部署即可。
+如果机器上已经装了 nginx、MySQL、PHP 或其他 Node 服务，不需要重装系统，按下面方式部署即可。
 
 1. 先确认内部端口未被占用，例如 `7081`：
 
@@ -158,14 +158,20 @@ pm2 restart qmlpars   # 完全重启
    - `--no-mirror`：保留现有系统软件源，不修改 apt/yum/dnf 源。
    - `--no-android-sdk`：本机不打包 APK 时不装 Android SDK/JDK/Gradle。
    - 建议在**最终安装目录内**执行安装脚本，避免脚本清空目标目录。
-   - 安装脚本不会再安装 nginx 或申请证书，不会动宝塔/1Panel 已有的网站配置。
+   - 安装脚本不会再安装 nginx 或申请证书，也不会改动已有的网站配置。
 
-3. 在面板里添加反向代理：
+3. 在现有 Web 服务里为站点添加反向代理，例如 nginx：
 
-   - 宝塔：`网站` → `添加站点` → `反向代理` → 目标 URL 填 `http://127.0.0.1:7081`。
-   - 1Panel：`网站` → `创建网站` → `反向代理` → 代理地址填 `127.0.0.1:7081`。
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:7081;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header X-Forwarded-Host $host;
+   }
+   ```
 
-4. 在面板里为站点申请 SSL 证书。
+4. 在现有 Web 服务里为站点配置 SSL 证书。
 
 5. 登录后台「系统设置」填写系统地址，例如 `https://car.example.com`。APP 打包页会自动读取该地址。
 
@@ -285,15 +291,15 @@ pm2 restart qmlpars   # 完全重启
 | `wget: command not found` / `curl: command not found` | 精简系统没有下载工具，第一条命令就跑不起来 | 先 `apt-get update && apt-get install -y curl ca-certificates`（CentOS 用 `dnf install -y curl`）再重跑 |
 | `E: Unable to locate package wget`（或 curl） | 软件包索引为空，或换源失败只剩部分索引 | 先 `apt-get update` 再装；仍失败可执行 `bash <(curl -sSL https://linuxmirrors.cn/main.sh)` 换源后重跑 |
 | `E: The repository 'http://... bookworm-security Release' does not have a Release file` | Debian 12 的 DEB822 源里安全更新挂到了主仓库 | 用最新 `install.sh`（已自动拆到 `debian-security` 仓库）；旧脚本手动修正 `/etc/apt/sources.list.d/debian.sources` |
-| `rm: cannot remove '/wwwroot/qmlpars': Device or resource busy` | 安装目录是挂载点（Docker bind mount、群晖） | 已修复：脚本保留目录只清空内容；如仍报错，把安装目录改成非挂载路径 |
+| `rm: cannot remove '/wwwroot/qmlpars': Device or resource busy` | 安装目录是挂载点（Docker bind mount 等） | 已修复：脚本保留目录只清空内容；如仍报错，把安装目录改成非挂载路径 |
 | `Permission denied` / `mkdir: cannot create directory '/wwwroot'` | 非 root 用户执行 | `sudo bash install.sh`（脚本会检测并提示） |
 | `No such built-in module: node:sqlite` | Node.js 低于 22.5 | 装 Node 22 后重跑：`curl -fsSL https://deb.nodesource.com/setup_22.x \| bash - && apt-get install -y nodejs` |
 | `GLIBCXX_3.4.xx not found`，或 `node index.js` 直接崩溃 | `LD_LIBRARY_PATH` 指向了错误的 libstdc++ | 用 `bash start.sh` 启动，或 `env -u LD_LIBRARY_PATH node index.js` |
 | `Error: listen EADDRINUSE`，或安装完成但页面打不开 | 端口被占用 | `ss -ltnp \| grep 7081` 查占用进程，重装时换一个端口 |
 | `npm install` 失败 / `sharp` 安装报错 | 网络超时或缺少编译工具 | 脚本会自动补装 g++ / make / python3 / libvips 并重试 3 次；仍失败可手动 `npm install --registry=https://registry.npmmirror.com` |
-| `!! 后端未能在 http://127.0.0.1:7081/ 响应` | 服务没有真正启动 | `journalctl -u qmlpars -n 50`（systemd）或 `pm2 logs qmlpars`（容器 / 群晖）查看日志 |
+| `!! 后端未能在 http://127.0.0.1:7081/ 响应` | 服务没有真正启动 | `journalctl -u qmlpars -n 50`（systemd）或 `pm2 logs qmlpars`（容器环境）查看日志 |
 | 迁移包导入提示密码错误 | 输入密码与打包时不一致 | `QMLPARS_BACKUP_PASSWORD=你的密码 bash install.sh` 重跑 |
-| 群晖 DSM 提示无法自动安装 Node.js | DSM 没有 apt / yum | 在套件中心或 Entware 安装 Node.js ≥ 22.5 后重跑 |
+| 提示“无法自动安装 Node.js” | 系统里没有 apt / dnf / yum 等包管理器 | 手动安装 Node.js ≥ 22.5 后重跑安装脚本 |
 | 点「检查更新」没反应，或一直显示已是最新版本 | 旧版升级依赖 git 仓库与 SSH 密钥，源码包安装没有 `.git` | 用最新代码（1.1.46+）：无 `.git` 时按远端 `version.json` 判断版本，并下载源码包覆盖升级 |
 | 容器里没有 systemd，服务怎么守护 | 容器环境无 systemctl | 脚本自动退化为 PM2 + `start.sh`；容器重启后执行 `bash start.sh` 或配置 restart 策略 |
 

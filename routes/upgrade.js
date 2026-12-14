@@ -42,10 +42,11 @@ module.exports = function (ctx) {
     }
   }
   const BRANCH = 'main'
-  const GH_REMOTE = 'origin'        // 默认 origin = GitHub
-  // 统一使用 HTTPS：源码包安装的服务器通常没有 SSH 私钥，用 git@ 地址必然失败
+  // 使用独立的升级远端名（不占用 origin / gitee，避免改动使用者自己的远端配置）
+  // 统一使用 HTTPS：源码包安装或没有 SSH 私钥的服务器也能拉取
+  const GH_REMOTE = 'qmlpars-gh'
   const GH_URL = 'https://github.com/djrolin2023/qmlpars.git'
-  const GITEE_REMOTE = 'gitee'
+  const GITEE_REMOTE = 'qmlpars-gitee'
   const GITEE_URL = 'https://gitee.com/dj_rolin/qmlpars.git'
   // 无 git 仓库时的兜底：远端版本号 + 源码归档包
   const VERSION_URLS = {
@@ -72,23 +73,15 @@ module.exports = function (ctx) {
       .trim()
   }
 
-  // 确保存在可用的远端（主用 origin，不可达则追加 gitee 备用）；
-  // 若远端是旧脚本写入的 git@ SSH 地址，统一改回 HTTPS，避免没有密钥的机器永远拉不动
+  // 确保存在升级用的远端（独立命名，HTTPS 地址）
   function ensureRemotes() {
     let remotes = ''
     try { remotes = runGit(['remote']) } catch (e) { remotes = '' }
     const list = remotes.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-    if (!list.includes(GH_REMOTE)) {
-      // origin 不存在则补上 GitHub
-      try { runGit(['remote', 'add', GH_REMOTE, GH_URL]) } catch (e) {}
-    }
-    if (!list.includes(GITEE_REMOTE)) {
-      try { runGit(['remote', 'add', GITEE_REMOTE, GITEE_URL]) } catch (e) {}
-    }
     for (const [name, url] of [[GH_REMOTE, GH_URL], [GITEE_REMOTE, GITEE_URL]]) {
       try {
-        const cur = runGit(['remote', 'get-url', name])
-        if (cur && /^git@/.test(cur)) runGit(['remote', 'set-url', name, url])
+        if (list.includes(name)) runGit(['remote', 'set-url', name, url])
+        else runGit(['remote', 'add', name, url])
       } catch (e) {}
     }
   }

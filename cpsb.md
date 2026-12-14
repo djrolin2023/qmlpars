@@ -7,7 +7,7 @@
 
 内部车辆识别小程序后端 + 前端（车牌识别 / 车辆管理 / 识别记录）。
 - 名称：`qmlpars-vehicle-server`（车牌识别 qmlpars）
-- 部署机：**群晖（Synology）**，运行于 `/volume1/web/qmlpars`
+- 部署机：**Linux 服务器**，运行于 `/volume1/web/qmlpars`
 - 对外域名：`jyedu.wl.gd.cn`
 - 技术栈：Node.js + Express + better-sqlite3 + sharp（图片处理）+ Capacitor（安卓 APP 打包）
 
@@ -64,7 +64,7 @@
 6. **域名与 HTTPS 证书**：`routes/domain.js` + 系统设置页「域名证书」标签（`web/admin/settings.html` + `js/domain.js`，仅 Linux/nginx + certbot 部署）。
    - 后台可随时改域名、切换 Let’s Encrypt / 自定义证书 / 纯 HTTP，并上传新证书或手动续期。
    - 会同步写 `settings.BASE_URL` 与 `.env`，改 `/etc/nginx/conf.d/qmlpars.conf` 的 `server_name`，改前自动备份、nginx 校验通过后再重载。
-   - 群晖 DSM/Web Station 环境无 `/etc/nginx/conf.d/qmlpars.conf`，该面板会显示不可用，域名/证书仍由 DSM 管理。
+   - 没有 systemd/nginx 配置目录的环境（如容器）无 `/etc/nginx/conf.d/qmlpars.conf`，该面板会显示不可用，域名/证书改由外部反向代理管理。
 
 ## 六、账号安全
 

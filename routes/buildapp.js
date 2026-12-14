@@ -604,7 +604,7 @@ export default config;
 
     ;(async () => {
       try {
-        // 注入构建链环境（群晖上 JDK/SDK 由 install.sh 安装到固定路径）
+        // 注入构建链环境（JDK/SDK 由 install.sh 安装到固定路径）
         process.env.ANDROID_HOME = process.env.ANDROID_HOME || '/opt/android-sdk'
         process.env.ANDROID_SDK_ROOT = process.env.ANDROID_SDK_ROOT || '/opt/android-sdk'
         // JAVA_HOME 探测优先级：已有环境变量 → /opt/jdk17 → 系统 update-alternatives → 常见发行版路径
@@ -759,7 +759,7 @@ export default config;
         const outName = appId + '.v' + version + '.apk'
         const outPath = path.join(APP_OUT_DIR, outName)
         await fsp.copyFile(apkSrc, outPath)
-        // 部分环境（如群晖 ACL/umask）复制出来是 000，需显式放开读权限否则下载 403
+        // 部分环境（如 ACL/umask）复制出来是 000，需显式放开读权限否则下载 403
         try { await fsp.chmod(outPath, 0o644) } catch (_) {}
         lastBuild.outName = outName
         lastBuild.appId = appId

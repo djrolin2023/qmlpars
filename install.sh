@@ -3,7 +3,7 @@
 # qmlpars 一键安装脚本（自适配 Debian / Ubuntu / CentOS / RHEL / 等）
 # QianMing License Plate Automatic Recognition System
 # 参考：https://linuxmirrors.cn/main.sh 的发行版自适应思路
-# 用法（一行命令安装，类似宝塔面板）：
+# 用法（一行命令安装）：
 #   bash <(curl -sSL https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh)
 #   或
 #   wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
@@ -20,7 +20,7 @@ set -e
 
 # 用 bash <(curl ...) 或 curl ... | bash 方式执行时，stdin 是下载管道而不是终端，
 # 安装向导会退化成“非交互”（跳过目录/端口/密码输入）。若能访问 /dev/tty，
-# 就把标准输入接回终端，保持和宝塔面板一致的可交互体验。
+# 就把标准输入接回终端，保持和在终端里直接运行一致的可交互体验。
 if [ ! -t 0 ]; then
   if ( : < /dev/tty ) 2>/dev/null; then
     exec < /dev/tty
@@ -165,7 +165,7 @@ tui_gauge_end() {
 # ---------- 命令行参数解析 ----------
 #   --no-android-sdk   跳过 Android SDK / JDK 构建链安装（该机仅运行服务，不打包 APP）
 #   --android-only     仅安装安卓构建链（不重装服务/重置密码），用于构建机就绪验证
-#   --no-mirror        不修改系统软件源（宝塔/1Panel/已有环境推荐）
+#   --no-mirror        不修改系统软件源（已有 Web 环境推荐）
 SKIP_ANDROID_SDK=0
 ANDROID_ONLY=0
 SKIP_MIRROR=0
@@ -226,7 +226,7 @@ import_migration_package() {
     echo "==> 安装 unzip（导入迁移包需要）..."
     $PKG_INSTALL unzip >/dev/null 2>&1 || true
     if ! command -v unzip >/dev/null 2>&1; then
-      echo "!! 缺少 unzip 命令，无法导入迁移包（群晖可通过 Entware 安装）"
+      echo "!! 缺少 unzip 命令，无法导入迁移包（请先用系统包管理器安装 unzip）"
       return 1
     fi
   fi
@@ -268,19 +268,6 @@ PKG_UPDATE=""
 PKG_INSTALL=""
 
 collect_system_info() {
-  # Synology DSM：没有 /etc/os-release，也没有 apt/yum；依赖需用套件中心/Entware 预装
-  if [ -f /etc/synoinfo.conf ] || { [ -f /etc/VERSION ] && grep -qi "synology" /etc/VERSION 2>/dev/null; }; then
-    local dsm_ver=""
-    if [ -f /etc/VERSION ]; then
-      dsm_ver="$(grep -E '^productversion=' /etc/VERSION 2>/dev/null | head -1 | cut -d= -f2 | tr -d '"')"
-    fi
-    SYSTEM_NAME="Synology DSM ${dsm_ver}"
-    PKG_MGR="synology"
-    # 无系统包管理器：把安装/更新命令置为 true，缺依赖由各阶段显式检查并给出提示
-    PKG_UPDATE="true"
-    PKG_INSTALL="true"
-    return 0
-  fi
   if [ -f /etc/os-release ]; then
     . /etc/os-release
     SYSTEM_NAME="${PRETTY_NAME:-$NAME}"
@@ -332,6 +319,23 @@ collect_system_info() {
       fi
     fi
   fi
+  # 校验包管理器是否真的存在（部分定制系统有 /etc/debian_version 却没有 apt）
+  case "$PKG_MGR" in
+    apt) command -v apt-get >/dev/null 2>&1 || PKG_MGR="none" ;;
+    dnf) command -v dnf >/dev/null 2>&1 || PKG_MGR="none" ;;
+    yum) command -v yum >/dev/null 2>&1 || PKG_MGR="none" ;;
+    zypper) command -v zypper >/dev/null 2>&1 || PKG_MGR="none" ;;
+    pacman) command -v pacman >/dev/null 2>&1 || PKG_MGR="none" ;;
+    apk) command -v apk >/dev/null 2>&1 || PKG_MGR="none" ;;
+    ""|none) PKG_MGR="none" ;;
+  esac
+  # 无可用包管理器：把安装/更新命令置为 true，缺失依赖由各阶段显式检查并给出提示
+  if [ "$PKG_MGR" = "none" ]; then
+    [ -z "$SYSTEM_NAME" ] && SYSTEM_NAME="$(uname -s 2>/dev/null) $(uname -r 2>/dev/null)"
+    PKG_UPDATE="true"
+    PKG_INSTALL="true"
+    echo "WARN: 未检测到可用的系统包管理器（apt / dnf / yum / apk），缺失依赖需手动安装"
+  fi
 }
 
 collect_system_info
@@ -351,7 +355,7 @@ fi
 ensure_download_tool() {
   if command -v wget >/dev/null 2>&1; then return 0; fi
   if command -v curl >/dev/null 2>&1; then return 0; fi
-  if [ "$PKG_MGR" = "synology" ] || [ -z "$PKG_INSTALL" ]; then
+  if [ "$PKG_MGR" = "none" ] || [ -z "$PKG_INSTALL" ]; then
     echo "!! 系统缺少 wget / curl，且当前环境无法自动安装，请手动安装后重试" >&2
     return 1
   fi
@@ -476,7 +480,7 @@ android_chain_self_check() {
 #     - Node.js ≥ 18（Capacitor 6 要求）
 #     - JDK 17（Gradle 8 / Android Gradle Plugin 要求）
 #     - Android SDK（cmdline-tools + platform-tools + build-tools + platforms）
-# 出错排查：SDK 下载需访问 dl.google.com；群晖套件版 JDK 需手动启用
+# 出错排查：SDK 下载需访问 dl.google.com；系统自带的 JDK 需手动启用
 #   构建时所需环境变量 ANDROID_SDK_ROOT / JAVA_HOME 会写入
 #   /etc/profile.d/qmlpars-android.sh，并在后端构建时自动注入
 ###########################################################
@@ -528,8 +532,8 @@ install_android_chain() {
   fi
   if [ "$NEED_JDK17" = "1" ]; then
     echo "==> 安装 JDK（Android Gradle 支持 17/21）..."
-    if [ "$PKG_MGR" = "synology" ]; then
-      echo "WARN: Synology DSM 无法自动安装 JDK；请用套件中心/Entware 安装 JDK 17，并确保 java 在 PATH 中"
+    if [ "$PKG_MGR" = "none" ]; then
+      echo "WARN: 当前系统没有可用的包管理器，无法自动安装 JDK；请手动安装 JDK 17，并确保 java 在 PATH 中"
     else
     case "$PKG_MGR" in
       apt)
@@ -633,7 +637,7 @@ PY
     echo "WARN: 未找到 sdkmanager，跳过 SDK 组件安装（APP 打包将不可用）"
   fi
 
-  # 固化构建环境变量（兼容群晖：/etc/profile.d 可能不存在）
+  # 固化构建环境变量（兼容精简系统：/etc/profile.d 可能不存在）
   PROFILE_DIR=/etc/profile.d
   [ -d "$PROFILE_DIR" ] || mkdir -p "$PROFILE_DIR" 2>/dev/null || PROFILE_DIR=""
   if [ -n "$PROFILE_DIR" ]; then
@@ -710,8 +714,8 @@ echo "==> 包管理器：$PKG_MGR"
 
 # ---------- 1. 配置国内镜像源（清华 / 阿里云），加速依赖下载 ----------
 configure_mirror() {
-  if [ "$PKG_MGR" = "synology" ]; then
-    echo "    （Synology DSM 不使用系统包管理器，跳过换源）"
+  if [ "$PKG_MGR" = "none" ]; then
+    echo "    （当前系统没有可用的包管理器，跳过换源）"
     return 0
   fi
   echo "==> 配置国内软件源（清华 / 阿里云）..."
@@ -885,8 +889,8 @@ ensure_git() {
     echo "git 已就绪: $(git --version 2>/dev/null | head -1)"
     return 0
   fi
-  if [ "$PKG_MGR" = "synology" ]; then
-    echo "WARN: Synology DSM 未检测到 git；请先在套件中心/Entware 安装 git，或把源码放到脚本同目录"
+  if [ "$PKG_MGR" = "none" ]; then
+    echo "WARN: 当前系统没有可用的包管理器，无法自动安装 git；请手动安装 git，或把源码放到脚本同目录"
     return 1
   fi
   echo "==> 未检测到 git，尝试安装..."
@@ -1308,9 +1312,9 @@ install_node_tarball() {
 need_node=0
 node_version_ok || need_node=1
 if [ "$need_node" -eq 1 ]; then
-  if [ "$PKG_MGR" = "synology" ]; then
-    echo "!! Synology DSM 未检测到 Node.js ≥ 22.5，脚本无法自动安装。"
-    echo "   请通过套件中心安装 Node.js，或使用 Entware 安装（必须是 22.5 及以上，"
+  if [ "$PKG_MGR" = "none" ]; then
+    echo "!! 未检测到 Node.js ≥ 22.5，且当前系统没有可用的包管理器，脚本无法自动安装。"
+    echo "   请手动安装 Node.js（必须是 22.5 及以上，"
     echo "   项目使用内置 node:sqlite）；安装后执行 node -v 确认，再重新运行本脚本。"
     exit 1
   fi
@@ -1555,7 +1559,7 @@ install_android_chain
 
 # 域名、反向代理与 HTTPS 证书不在安装脚本内处理：
 # - 对外访问地址：安装后到后台「系统设置」填写 BASE_URL
-# - 反向代理/HTTPS：用后台「域名证书」面板或群晖 DSM 反向代理等外部能力配置
+# - 反向代理/HTTPS：用后台「域名证书」面板或外部反向代理配置
 # 安装脚本只保证服务本体在任何系统上都装好、能启动。
 
 ###########################################################
@@ -1599,7 +1603,7 @@ echo "  安装目录   : ${SRC_DIR}"
 echo "  数据目录   : ${SRC_DIR}/data"
 echo ""
 echo "  对外域名   : 请在后台「系统设置」填写 BASE_URL"
-echo "  反向代理   : 如需域名/HTTPS，请在后台「域名证书」或 DSM 反向代理中配置"
+echo "  反向代理   : 如需域名/HTTPS，请在后台「域名证书」或外部反向代理中配置"
 echo "  后端日志   : systemd 环境用 journalctl -u ${SERVICE_NAME} -f"
 echo "  管理命令   : 终端输入 qm 打开控制面板"
 echo "              （改密码 / 改端口 / 重启服务等）"

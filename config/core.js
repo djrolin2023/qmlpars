@@ -2,7 +2,7 @@
 // 工厂函数：接收 dbGet，返回核心配置对象（保留 getter 实时性）
 module.exports = function (dbGet) {
   return {
-    // 服务监听端口（群晖反向代理会转发到此端口）—— 端口/DB路径仍走 .env，启动即固定
+    // 服务监听端口（反向代理会转发到此端口）—— 端口/DB路径仍走 .env，启动即固定
     PORT: process.env.PORT || 7081,
     DB_PATH: process.env.DB_PATH || '',
 

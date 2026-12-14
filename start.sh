@@ -16,7 +16,7 @@ unset LD_LIBRARY_PATH
 cd "$APP_DIR"
 
 if [ "$1" = "--enable-boot" ]; then
-  # 仅当系统是 systemd 时写入开机单元（Linux 通用，不限于群晖）
+  # 仅当系统是 systemd 时写入开机单元（Linux 通用）
   if [ -d /etc/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     UNIT=/etc/systemd/system/qmlpars.service
     cat > "$UNIT" <<EOF
@@ -44,7 +44,7 @@ EOF
   exit 0
 fi
 
-# 已在运行则直接跳过：群晖计划任务每 5 分钟执行本脚本，不应反复重启服务；
+# 已在运行则直接跳过：部分环境会用计划任务定期执行本脚本，不应反复重启服务；
 # 也避免 pm2 守护异常时 `pm2 start` 永久挂起导致任务卡死、服务无人拉起（2026-12-10 中断原因）
 if timeout 15 "$PM2_BIN" describe qmlpars 2>/dev/null | grep -q "online"; then
   echo "qmlpars 已在运行，跳过启动"
