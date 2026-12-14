@@ -123,10 +123,9 @@ wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh &amp;&
 exit</pre>
           </div>
           <div class="code-panel" id="docker-compose" data-group="docker">
-            <pre class="clone-cmd"># 1) 新建目录并写入 /docker/qmlpars/docker-compose.yml
-mkdir -p /docker/qmlpars &amp;&amp; cd /docker/qmlpars
-cat &gt; docker-compose.yml &lt;&lt;'EOF'
-name: qmlpars
+            <p><b>docker-compose.yml 内容</b>（面板里新建项目时，来源选「创建 docker-compose.yml」，
+            只粘贴下面这段 YAML，不要带 <b>cat</b> / <b>EOF</b> / <b>docker compose</b> 等命令）：</p>
+            <pre class="clone-cmd">name: qmlpars
 services:
   qmlpars:
     image: docker.1ms.run/library/debian:12-slim
@@ -136,11 +135,11 @@ services:
       - "7081:7081"
     volumes:
       - ./:/wwwroot/qmlpars
-    # 已装好就先执行 start.sh 拉起服务，再保持容器不退出
-    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
-EOF
-
-# 2) 启动容器并进容器做首次安装
+    # 已装好就先执行 start.sh 拉起服务，然后保持容器不退出
+    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"</pre>
+            <p><b>保存文件并启动，再进容器做首次安装</b>（命令行方式；面板已启动容器则可直接从 docker exec 开始）：</p>
+            <pre class="clone-cmd">mkdir -p /docker/qmlpars &amp;&amp; cd /docker/qmlpars
+nano docker-compose.yml        # 粘贴上面的 YAML 保存
 docker compose up -d
 docker exec -it qmlpars bash
 apt-get update &amp;&amp; apt-get install -y curl ca-certificates

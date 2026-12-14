@@ -276,6 +276,92 @@ docker exec -it qmlpars qm                   # 控制面板：状态 / 日志 / 
 
 #### 方式 B：docker-compose（推荐，项目名 qmlpars）
 
+**步骤 1：写 `docker-compose.yml`**
+
+`docker-compose.yml` 的内容只有下面这一段（**在面板/编辑器里只粘贴这段 YAML，不要带 `cat`、`EOF`、`docker compose` 等命令**，否则会报 `Implicit keys need to be on a single line` 之类的 YAML 错误）：
+
+```yaml
+name: qmlpars
+services:
+  qmlpars:
+    image: docker.1ms.run/library/debian:12-slim
+    container_name: qmlpars
+    restart: unless-stopped
+    ports:
+      - "7081:7081"
+    volumes:
+      - ./:/wwwroot/qmlpars
+    # 已装好就先执行 start.sh 拉起服务，然后保持容器不退出
+    command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+```
+
+保存到 `/docker/qmlpars/docker-compose.yml`：
+
+- 命令行：`mkdir -p /docker/qmlpars && cd /docker/qmlpars && nano docker-compose.yml`，粘贴上面的 YAML 保存
+- 容器管理面板：新建项目 → 项目名 `qmlpars` → 来源选「创建 docker-compose.yml」→ 把上面 YAML 整段粘进编辑器保存
+
+字段说明：`name` 是 compose 项目名；`./:/wwwroot/qmlpars` 表示把 compose 文件所在目录整个挂进容器，所以不需要再建 `data/` 子目录；端口/目录不同就改 `ports`、`volumes`。
+
+**步骤 2：启动容器**
+
+```bash
+docker run -d --name qmlpars \
+  --restart unless-stopped \
+  -p 7081:7081 \
+  -v /docker/qmlpars:/wwwroot/qmlpars \
+  --entrypoint bash \
+  docker.1ms.run/library/debian:12-slim \
+  -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+```
+
+| 参数 | 作用 |
+| --- | --- |
+| `-d` | 后台运行 |
+| `--name qmlpars` | 容器名，后面 `docker exec` / `docker restart` 都用它 |
+| `--restart unless-stopped` | 宿主机重启后自动拉起容器 |
+| `-p 7081:7081` | 宿主 7081 → 容器 7081（左边被占用时改左边） |
+| `-v /docker/qmlpars:/wwwroot/qmlpars` | 把宿主目录挂成容器内的安装目录，数据持久化 |
+| `--entrypoint bash ... -lc "..."` | 容器启动时：已装好就先执行 `start.sh` 拉起服务，再 `tail -f /dev/null` 保持容器不退出 |
+
+**步骤 3：进容器做首次安装**
+
+```bash
+docker exec -it qmlpars bash
+apt-get update && apt-get install -y curl ca-certificates
+wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
+```
+
+安装向导按提示走：
+
+1. 安装目录直接回车（保持 `/wwwroot/qmlpars`，即挂载进来的宿主目录）
+2. 内部端口直接回车（默认 `7081`，与 `-p` 的容器端口一致即可）
+3. 选择「全新使用」或「导入原数据（迁移包）」：迁移包需先拷到宿主 `/docker/qmlpars` 下
+4. 设置管理员密码（至少 6 位）
+
+脚本会自动补 `curl`、安装 Node.js 22 与 npm 依赖、初始化数据库、写入 `.env`、启动服务，
+最后会做健康检查（访问 `http://127.0.0.1:7081/`），失败会直接报错。
+
+**步骤 4：验证**
+
+```bash
+exit                                   # 退出容器
+docker ps | grep qmlpars               # 状态应为 Up
+curl -I http://127.0.0.1:7081/         # 应返回 HTTP/1.1 200
+```
+
+浏览器打开 `http://服务器IP:7081/admin`，账号 `admin`，密码是第 3 步设置的。
+
+**步骤 5：以后重启 / 升级 / 看日志**
+
+```bash
+docker restart qmlpars                       # 重启容器（启动时自动执行 start.sh 拉起服务）
+docker exec -it qmlpars qm                   # 控制面板：状态 / 日志 / 重启服务 / 改端口 / 改密码
+```
+
+升级不用进容器：后台「版本更新」→ 检查更新 → 立即升级，升级完成后服务自动重启。
+
+#### 方式 B：docker-compose（推荐，项目名 qmlpars）
+
 **步骤 1：建目录并写 compose 文件**
 
 ```bash
