@@ -61,15 +61,47 @@
 
 ## 安装与部署
 
-### 1. 初始化
+### 1. 一键安装（全新系统）
 
-在部署机器上执行：
+在全新系统上以 **root** 执行（自动判断 curl / wget，与宝塔面板的安装方式一致）：
 
 ```bash
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL -o install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh
+else
+  wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh
+fi
 bash install.sh
 ```
 
-`install.sh` 负责下载源码、安装依赖、初始化数据库、设置管理员密码并启动服务。脚本**不再询问域名，也不配置 nginx / HTTPS 证书**，支持 Debian、Ubuntu、CentOS 等标准发行版；群晖 DSM 也可执行，但需先自行安装 Node.js ≥ 22.5（缺失依赖会给出提示）。
+也可以不落地直接运行：
+
+```bash
+bash <(curl -fsSL https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh)
+```
+
+GitHub 地址（GitHub 访问正常时用）：`https://raw.githubusercontent.com/djrolin2023/qmlpars/main/install.sh`
+
+> **系统里连 wget / curl 都没有？** 精简版 Debian / Ubuntu / 容器镜像常见，先装一个再跑上面的命令：
+>
+> ```bash
+> apt-get update && apt-get install -y curl ca-certificates   # Debian / Ubuntu
+> # dnf install -y curl                                       # CentOS / RHEL / Rocky / Alma
+> # apk add curl                                              # Alpine
+> ```
+
+安装脚本自己会补齐其余环境，**不需要预先准备**任何东西：
+
+- 缺少 `curl` / `wget` / `unzip` 时自动安装；软件源索引为空时先 `apt-get update` 再装
+- `git` 只在源码包下载失败、需要 clone 回退时才安装，全新系统不必先等它装完
+- Debian 12 / Ubuntu 的软件源自动换成国内镜像（清华 / 阿里云），换源失败自动回退官方源
+- 自动安装 Node.js ≥ 22.5（NodeSource 源失败时回退下载官方二进制包）
+- 自动安装 npm 依赖（失败自动补装 g++ / make / python3 / libvips 后重试）、PM2
+- 安装目录是挂载点（Docker bind mount / 群晖）时只清空内容，不会报 `Device or resource busy`
+- 结束前自动做健康检查（访问 `http://127.0.0.1:端口/`），服务没起来会直接报错并给出排查命令，不会“假成功”
+- 非 root 执行、端口被占用、Node 版本过低等情况会给出明确中文提示
+
+`install.sh` 还会初始化数据库、设置管理员密码并启动服务。脚本**不再询问域名，也不配置 nginx / HTTPS 证书**，支持 Debian、Ubuntu、CentOS 等标准发行版；群晖 DSM 也可执行，但需先自行安装 Node.js ≥ 22.5（缺失依赖会给出提示）。
 
 - 交互安装：先选择「全新使用 / 导入原数据」，再设置安装目录（可用 `QMLPARS_HOME` 预设）、内部端口、管理员密码。
 - 非交互安装：使用默认端口 `7081` 和默认密码 `admin123456`；可用 `QMLPARS_INSTALL_MODE=fresh|migrate` 指定安装模式。
@@ -245,6 +277,24 @@ pm2 restart qmlpars   # 完全重启
 ---
 
 ## 常见问题
+
+### 部署 / 安装常见错误
+
+| 报错或现象 | 原因 | 解决办法 |
+| --- | --- | --- |
+| `wget: command not found` / `curl: command not found` | 精简系统没有下载工具，第一条命令就跑不起来 | 先 `apt-get update && apt-get install -y curl ca-certificates`（CentOS 用 `dnf install -y curl`）再重跑 |
+| `E: Unable to locate package wget`（或 curl） | 软件包索引为空，或换源失败只剩部分索引 | 先 `apt-get update` 再装；仍失败可执行 `bash <(curl -sSL https://linuxmirrors.cn/main.sh)` 换源后重跑 |
+| `E: The repository 'http://... bookworm-security Release' does not have a Release file` | Debian 12 的 DEB822 源里安全更新挂到了主仓库 | 用最新 `install.sh`（已自动拆到 `debian-security` 仓库）；旧脚本手动修正 `/etc/apt/sources.list.d/debian.sources` |
+| `rm: cannot remove '/wwwroot/qmlpars': Device or resource busy` | 安装目录是挂载点（Docker bind mount、群晖） | 已修复：脚本保留目录只清空内容；如仍报错，把安装目录改成非挂载路径 |
+| `Permission denied` / `mkdir: cannot create directory '/wwwroot'` | 非 root 用户执行 | `sudo bash install.sh`（脚本会检测并提示） |
+| `No such built-in module: node:sqlite` | Node.js 低于 22.5 | 装 Node 22 后重跑：`curl -fsSL https://deb.nodesource.com/setup_22.x \| bash - && apt-get install -y nodejs` |
+| `GLIBCXX_3.4.xx not found`，或 `node index.js` 直接崩溃 | `LD_LIBRARY_PATH` 指向了错误的 libstdc++ | 用 `bash start.sh` 启动，或 `env -u LD_LIBRARY_PATH node index.js` |
+| `Error: listen EADDRINUSE`，或安装完成但页面打不开 | 端口被占用 | `ss -ltnp \| grep 7081` 查占用进程，重装时换一个端口 |
+| `npm install` 失败 / `sharp` 安装报错 | 网络超时或缺少编译工具 | 脚本会自动补装 g++ / make / python3 / libvips 并重试 3 次；仍失败可手动 `npm install --registry=https://registry.npmmirror.com` |
+| `!! 后端未能在 http://127.0.0.1:7081/ 响应` | 服务没有真正启动 | `journalctl -u qmlpars -n 50`（systemd）或 `pm2 logs qmlpars`（容器 / 群晖）查看日志 |
+| 迁移包导入提示密码错误 | 输入密码与打包时不一致 | `QMLPARS_BACKUP_PASSWORD=你的密码 bash install.sh` 重跑 |
+| 群晖 DSM 提示无法自动安装 Node.js | DSM 没有 apt / yum | 在套件中心或 Entware 安装 Node.js ≥ 22.5 后重跑 |
+| 容器里没有 systemd，服务怎么守护 | 容器环境无 systemctl | 脚本自动退化为 PM2 + `start.sh`；容器重启后执行 `bash start.sh` 或配置 restart 策略 |
 
 **Q：修改后端代码后页面没变化？**
 后端需热重启：`pm2 reload qmlpars`。前端静态文件（html/js/css）保存即生效，无需重启。

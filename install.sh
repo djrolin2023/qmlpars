@@ -18,6 +18,15 @@
 # ============================================================
 set -e
 
+# 用 bash <(curl ...) 或 curl ... | bash 方式执行时，stdin 是下载管道而不是终端，
+# 安装向导会退化成“非交互”（跳过目录/端口/密码输入）。若能访问 /dev/tty，
+# 就把标准输入接回终端，保持和宝塔面板一致的可交互体验。
+if [ ! -t 0 ]; then
+  if ( : < /dev/tty ) 2>/dev/null; then
+    exec < /dev/tty
+  fi
+fi
+
 # IS-9：安全删除安装目录——仅当 HOME_DIR 落在受控前缀且非根/系统目录时才允许 rm -rf，
 # 避免交互误填 / 、/root、/wwwroot 父目录等导致整盘数据被删
 safe_rm_home() {
@@ -188,7 +197,13 @@ step_finish() { tui_gauge_end; }
 # 包名与模式：install_data.sh 会设置 QMLPARS_PKG_NAME=qmlpars_data.tar.gz + QMLPARS_DATA_MODE=1
 PKG_NAME="${QMLPARS_PKG_NAME:-qmlpars.tar.gz}"
 DATA_MODE="${QMLPARS_DATA_MODE:-0}"
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# $0 不是真实文件时（如 bash <(curl ...) 的进程替换，$0=/dev/fd/63），
+# 回退到当前工作目录，避免 SCRIPT_DIR 指向 /dev/fd 导致找不到同目录的安装包/迁移包
+if [ -f "$0" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+else
+  SCRIPT_DIR="$(pwd)"
+fi
 
 # 迁移包：优先取 QMLPARS_MIGRATE_ZIP，否则自动扫描脚本目录下最新的 qmlpars-migrate-*.zip
 # （后台「备份与恢复 -> 打包迁移」生成的 zip，内含 data/backup.bin + uploads/）
@@ -320,6 +335,62 @@ collect_system_info() {
 }
 
 collect_system_info
+
+# 全新系统上非 root 无法创建 /wwwroot、写 .env、注册服务，
+# 提前给出明确提示（否则会在建目录那一步抛 Permission denied）
+if [ "$(id -u)" != "0" ]; then
+  echo "!! 请使用 root 用户执行安装（或 sudo bash install.sh）"
+  echo "   当前用户：$(id -un 2>/dev/null || echo 未知)（uid=$(id -u)）"
+  exit 1
+fi
+
+###########################################################
+# 下载工具封装：全新精简系统（debian:12-slim 等）可能既没有 wget 也没有 curl，
+# 后续源码下载、Node.js 安装、健康检查都依赖它，统一在这里补齐。
+###########################################################
+ensure_download_tool() {
+  if command -v wget >/dev/null 2>&1; then return 0; fi
+  if command -v curl >/dev/null 2>&1; then return 0; fi
+  if [ "$PKG_MGR" = "synology" ] || [ -z "$PKG_INSTALL" ]; then
+    echo "!! 系统缺少 wget / curl，且当前环境无法自动安装，请手动安装后重试" >&2
+    return 1
+  fi
+  echo "==> 系统缺少下载工具，安装 curl / ca-certificates ..."
+  # 全新系统 / 换源失败时软件包索引可能为空，先刷新索引再装，
+  # 否则会报 "E: Unable to locate package wget"
+  $PKG_UPDATE >/dev/null 2>&1 || true
+  $PKG_INSTALL curl ca-certificates >/dev/null 2>&1 || $PKG_INSTALL wget ca-certificates >/dev/null 2>&1 || true
+  if command -v wget >/dev/null 2>&1 || command -v curl >/dev/null 2>&1; then
+    echo "==> 下载工具已就绪：$(command -v curl || command -v wget)"
+    return 0
+  fi
+  echo "!! 未能安装 curl/wget，请先手动安装（apt install -y curl ca-certificates）后重试" >&2
+  return 1
+}
+
+# 下载到文件：dl_file <url> <输出文件> [超时秒]
+dl_file() {
+  local url="$1" out="$2" tmo="${3:-180}"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --max-time "$tmo" -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q --timeout="$tmo" --tries=1 -O "$out" "$url"
+  else
+    return 1
+  fi
+}
+
+# 下载到标准输出（用于 curl ... | bash 这类需要管道执行的场景）
+dl_stdout() {
+  local url="$1" tmo="${2:-90}"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --max-time "$tmo" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q --timeout="$tmo" --tries=1 -O - "$url"
+  else
+    return 1
+  fi
+}
 
 ###########################################################
 # 函数：inject_android_env_into_systemd —— 将安卓构建环境变量注入 systemd 单元
@@ -829,9 +900,15 @@ ensure_git() {
   echo "WARN: git 安装失败，若后续需要 git clone 回退将不可用（可手动安装 git 后重试）"
   return 1
 }
-step_start "确保 git 可用"
-ensure_git || true
-step_done "确保 git 可用"
+step_start "检查 git（源码下载失败时回退用）"
+# git 只在“源码包下载失败、需要 git clone 回退”时才真正用到，
+# 全新系统上装 git 往往要几分钟，因此这里只检查不安装，避免白等
+if command -v git >/dev/null 2>&1; then
+  echo "git 已就绪: $(git --version 2>/dev/null | head -1)"
+else
+  echo "==> 未检测到 git；源码包下载失败需要回退 clone 时会自动安装"
+fi
+step_done "检查 git（源码下载失败时回退用）"
 
 ###########################################################
 # 阶段 2/10：交互设置（安装目录 / 端口 / 管理员密码）
@@ -1008,20 +1085,7 @@ echo "==> 内部监听端口：$PORT"
 step_start "解压安装包到 $HOME_DIR"
 # 精简镜像（如 debian:12-slim）可能既没有 wget 也没有 curl，导致源码下载全部失败；
 # 这里先补齐下载工具，后续 Node.js / 依赖下载也依赖它
-if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
-  echo "==> 系统缺少下载工具，安装 curl / ca-certificates ..."
-  if [ -n "$PKG_INSTALL" ]; then
-    # 先刷新软件包索引：全新系统 / 换源失败过时索引可能为空，
-    # 否则会报 "E: Unable to locate package wget"
-    $PKG_UPDATE >/dev/null 2>&1 || true
-    $PKG_INSTALL curl ca-certificates >/dev/null 2>&1 || $PKG_INSTALL wget >/dev/null 2>&1 || true
-  fi
-  if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
-    echo "!! 未能安装 curl/wget，请先手动安装（apt install -y curl ca-certificates）后重试"
-    exit 1
-  fi
-  echo "==> 下载工具已就绪：$(command -v curl || command -v wget)"
-fi
+ensure_download_tool || exit 1
 if [ -f "$SCRIPT_DIR/$PKG_NAME" ]; then
   echo "==> 检测到本地安装包 $PKG_NAME，解压到 $HOME_DIR"
   safe_rm_home
@@ -1052,16 +1116,9 @@ else
   for PKG_URL in "${DL_URLS[@]}"; do
     echo "==> 尝试下载源码： $PKG_URL"
     rm -f "$TMP_PKG"
-    if command -v wget >/dev/null 2>&1; then
-      if ! wget -q --timeout=30 --tries=1 -O "$TMP_PKG" "$PKG_URL"; then
-        echo "    !! 该源下载失败，尝试下一个源..."
-        continue
-      fi
-    else
-      if ! curl -fsSL --max-time 180 -o "$TMP_PKG" "$PKG_URL"; then
-        echo "    !! 该源下载失败，尝试下一个源..."
-        continue
-      fi
+    if ! dl_file "$PKG_URL" "$TMP_PKG" 180; then
+      echo "    !! 该源下载失败，尝试下一个源..."
+      continue
     fi
     # 校验：必须是可解压的 tar.gz 且包含 index.js，避免把 404 页面当成安装包
     if tar tzf "$TMP_PKG" 2>/dev/null | grep -qE '(^|/)index\.js$'; then
@@ -1097,6 +1154,7 @@ else
   else
     echo "!! 源码包下载失败，自动回退到 git clone 源码..."
     # 回退：直接从 Gitee / GitHub 克隆源码到安装目录（无需预打包 tar）
+    ensure_git || true
     GIT_OK=0
     safe_rm_home
     mkdir -p "$HOME_DIR"
@@ -1163,6 +1221,90 @@ set_env ADMIN_USERNAME "admin"
 # 出错排查：安装失败 -> 检查网络是否能访问 nodesource.com
 ###########################################################
 step_start "安装 Node.js（≥ 22.5，脚本内置 22.x 最新版）"
+# 优先用 NodeSource 官方源安装；NodeSource 不可达（网络被墙 / 发行版过旧）时，
+# 回退直接下载 Node 22 官方二进制包，保证全新系统一定能装上可用版本。
+install_node_nodesource() {
+  case "$PKG_MGR" in
+    apt)
+      export DEBIAN_FRONTEND=noninteractive
+      $PKG_INSTALL curl ca-certificates gnupg >/dev/null 2>&1 || true
+      dl_stdout https://deb.nodesource.com/setup_22.x 90 | bash - >/dev/null 2>&1 || true
+      $PKG_INSTALL nodejs >/dev/null 2>&1 || true
+      ;;
+    dnf|yum)
+      dl_stdout https://rpm.nodesource.com/setup_22.x 90 | bash - >/dev/null 2>&1 || true
+      $PKG_INSTALL nodejs >/dev/null 2>&1 || true
+      ;;
+    zypper)
+      $PKG_INSTALL nodejs22 npm22 >/dev/null 2>&1 || $PKG_INSTALL nodejs npm >/dev/null 2>&1 || true
+      ;;
+    pacman)
+      $PKG_INSTALL nodejs npm >/dev/null 2>&1 || true
+      ;;
+    apk)
+      $PKG_INSTALL nodejs npm >/dev/null 2>&1 || $PKG_INSTALL nodejs-current npm >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+
+install_node_tarball() {
+  local arch="" dir="" base="" sums="" file="" src=""
+  case "$(uname -m)" in
+    x86_64|amd64) arch="linux-x64" ;;
+    aarch64|arm64) arch="linux-arm64" ;;
+    armv7l|armv8l) arch="linux-armv7l" ;;
+    ppc64le) arch="linux-ppc64le" ;;
+    s390x) arch="linux-s390x" ;;
+    *) echo "!! 暂不支持的 CPU 架构：$(uname -m)"; return 1 ;;
+  esac
+  dir="$(mktemp -d /tmp/qmlpars-node-XXXXXX)"
+  # 依次尝试：npmmirror 二进制镜像（国内快）-> Node 官方站
+  for base in "https://registry.npmmirror.com/-/binary/node" "https://nodejs.org/dist"; do
+    sums="$dir/SHASUMS256.txt"
+    rm -f "$sums"
+    if ! dl_file "$base/latest-v22.x/SHASUMS256.txt" "$sums" 60; then
+      echo "    !! $base 索引下载失败，换下一个源..."
+      continue
+    fi
+    file="$(awk -v a="$arch" '$2 ~ ("^node-v22\\.[0-9.]+-" a "\\.tar\\.gz$") {print $2}' "$sums" | head -n 1)"
+    if [ -z "$file" ]; then
+      echo "    !! $base 未找到 $arch 的 Node 22 安装包，换下一个源..."
+      continue
+    fi
+    echo "==> 下载 Node 22 二进制包：$base/latest-v22.x/$file"
+    if ! dl_file "$base/latest-v22.x/$file" "$dir/$file" 600; then
+      echo "    !! 下载失败，换下一个源..."
+      continue
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+      if ! ( cd "$dir" && awk -v f="$file" '$2==f' SHASUMS256.txt | sha256sum -c - >/dev/null 2>&1 ); then
+        echo "    !! 安装包校验失败，换下一个源..."
+        continue
+      fi
+    fi
+    if ! tar xzf "$dir/$file" -C "$dir" >/dev/null 2>&1; then
+      echo "    !! 解压失败，换下一个源..."
+      continue
+    fi
+    src="$dir/${file%.tar.gz}"
+    if [ ! -x "$src/bin/node" ]; then
+      echo "    !! 安装包结构异常，换下一个源..."
+      continue
+    fi
+    mkdir -p /usr/local/bin /usr/local/lib/node_modules
+    install -m 755 "$src/bin/node" /usr/local/bin/node
+    rm -rf /usr/local/lib/node_modules/npm
+    cp -R "$src/lib/node_modules/npm" /usr/local/lib/node_modules/npm
+    ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+    ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+    rm -rf "$dir" 2>/dev/null || true
+    echo "==> Node 22 二进制包已安装到 /usr/local/bin"
+    return 0
+  done
+  rm -rf "$dir" 2>/dev/null || true
+  return 1
+}
+
 need_node=0
 node_version_ok || need_node=1
 if [ "$need_node" -eq 1 ]; then
@@ -1172,28 +1314,21 @@ if [ "$need_node" -eq 1 ]; then
     echo "   项目使用内置 node:sqlite）；安装后执行 node -v 确认，再重新运行本脚本。"
     exit 1
   fi
-  echo "==> 安装 Node.js 22 ..."
-  case "$PKG_MGR" in
-    apt)
-      export DEBIAN_FRONTEND=noninteractive
-      $PKG_INSTALL curl ca-certificates gnupg
-      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-      $PKG_INSTALL nodejs
-      ;;
-    dnf|yum)
-      curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -
-      $PKG_INSTALL nodejs
-      ;;
-    zypper)
-      $PKG_INSTALL nodejs22 npm22
-      ;;
-    pacman)
-      $PKG_INSTALL nodejs npm
-      ;;
-    apk)
-      $PKG_INSTALL nodejs npm
-      ;;
-  esac
+  ensure_download_tool || exit 1
+  echo "==> 安装 Node.js 22（NodeSource 源）..."
+  install_node_nodesource
+  if ! node_version_ok; then
+    echo "==> NodeSource 安装未成功（当前 $(node -v 2>/dev/null || echo 未安装)），改用官方二进制包 ..."
+    install_node_tarball || true
+    hash -r 2>/dev/null || true
+  fi
+  if ! node_version_ok; then
+    echo "!! Node.js 安装失败或版本过低（项目要求 ≥ 22.5，当前：$(node -v 2>/dev/null || echo 未安装)）"
+    echo "   可手动处理后重新执行本脚本，例如："
+    echo "     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs"
+    echo "   或从 https://nodejs.org/dist/latest-v22.x/ 下载对应架构包解压到 /usr/local"
+    exit 1
+  fi
 fi
 echo "==> Node 版本: $(node -v)，npm $(npm -v)"
 step_done "安装 Node.js 22"
@@ -1386,6 +1521,33 @@ EOF
   fi
   echo "==> 后端服务已启动 ✓"
 fi
+
+# 启动后健康检查：确认端口真的能响应，避免“脚本跑完但页面打不开”的假成功
+echo "==> 检查后端是否可访问（http://127.0.0.1:${PORT}/）..."
+HEALTH_OK=0
+for i in $(seq 1 20); do
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${PORT}/" 2>/dev/null && { HEALTH_OK=1; break; }
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -T 3 -O /dev/null "http://127.0.0.1:${PORT}/" 2>/dev/null && { HEALTH_OK=1; break; }
+  else
+    HEALTH_OK=1; break
+  fi
+  sleep 2
+done
+if [ "$HEALTH_OK" != "1" ]; then
+  echo "!! 后端未能在 http://127.0.0.1:${PORT}/ 响应，安装未成功"
+  echo "   请查看日志定位原因："
+  if command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/${SERVICE_NAME}.service ]; then
+    echo "     journalctl -u ${SERVICE_NAME} -n 50"
+  else
+    echo "     pm2 logs qmlpars --lines 50"
+    echo "     cat ${SRC_DIR}/logs/*.log 2>/dev/null | tail -n 50"
+  fi
+  echo "   常见原因：端口被占用（改端口重装）、依赖安装不完整（cd ${SRC_DIR} && npm install）"
+  exit 1
+fi
+echo "==> 后端已响应 ✓"
 step_done "注册系统服务并启动后端"
 
 # 阶段 8.5/10：安卓构建链（函数定义见下方「install_android_chain」）
