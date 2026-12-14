@@ -759,6 +759,8 @@ export default config;
         const outName = appId + '.v' + version + '.apk'
         const outPath = path.join(APP_OUT_DIR, outName)
         await fsp.copyFile(apkSrc, outPath)
+        // 部分环境（如群晖 ACL/umask）复制出来是 000，需显式放开读权限否则下载 403
+        try { await fsp.chmod(outPath, 0o644) } catch (_) {}
         lastBuild.outName = outName
         lastBuild.appId = appId
         lastBuild.outPath = outPath

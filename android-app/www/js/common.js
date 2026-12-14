@@ -871,7 +871,10 @@ function ensureSettingsUI(){
         <span><span class="as-label">离线数据包</span><span class="as-sub" id="asOfflineMeta">未下载</span></span>
       </div>
       <div class="as-progress" id="asOfflineProg"><i id="asOfflineBar"></i></div>
-      <button class="as-btn" id="asOfflineBtn">下载 / 更新</button>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="as-btn" id="asOfflineCheck" style="margin:0;flex:1;background:transparent;border-color:#1E293B;color:#94A3B8">检查更新</button>
+        <button class="as-btn" id="asOfflineBtn" style="margin:0;flex:1.4">下载 / 更新</button>
+      </div>
     </div>
     <div class="as-row"><span class="as-label">开屏动画</span><label class="as-switch"><input type="checkbox" id="asSplash"><i></i></label></div>
     <button class="as-row" id="asChangePwd"><span class="as-label">修改密码</span><span style="color:#64748B">›</span></button>
@@ -905,6 +908,7 @@ function ensureSettingsUI(){
   document.getElementById('asClose').addEventListener('click', closeSettings);
   document.getElementById('asClear').addEventListener('click', clearAppCache);
   document.getElementById('asOfflineBtn').addEventListener('click', downloadOfflinePackage);
+  document.getElementById('asOfflineCheck').addEventListener('click', ()=>checkOfflineUpdate(true));
   document.getElementById('asChangePwd').addEventListener('click', ()=>{
     closeSettings();
     openPwdModal();
@@ -925,7 +929,8 @@ function openSettings(){
   ensureSettingsUI();
   syncSplashSwitch();
   refreshAccountInfo();
-  checkOfflineUpdate();
+  // 离线包只在用户点「检查更新 / 下载」时联网，打开设置仅展示本地信息
+  renderLocalOffline();
   document.getElementById('appSettingsMask').classList.add('show');
 }
 function closeSettings(){
@@ -969,39 +974,59 @@ function getLocalOfflineMeta(){
   return null;
 }
 
-/* 打开设置时自动向服务器比对离线包版本 */
-async function checkOfflineUpdate(){
+/* 仅展示本地离线包信息（打开设置时调用，不联网） */
+function renderLocalOffline(){
   const meta=document.getElementById('asOfflineMeta');
   const btn=document.getElementById('asOfflineBtn');
-  if(!meta || !btn) return;
+  if(!meta) return;
   const local=getLocalOfflineMeta();
   if(local){
     const kb=Math.max(1, Math.round((local.size||0)/1024));
     meta.textContent='本地：'+local.count+' 辆 · '+kb+'KB · 更新于 '+(local.generatedAt||local.savedAt||'');
+    if(btn) btn.textContent='重新下载';
   } else {
-    meta.textContent='未下载，正在检查服务器…';
+    meta.textContent='未下载，点击「下载 / 更新」获取车辆数据';
+    if(btn) btn.textContent='下载';
   }
-  if(!getUserToken()){ meta.textContent='请先登录后下载'; return; }
+}
+
+/* 手动检查更新：点「检查更新」时才请求服务器比对 */
+async function checkOfflineUpdate(manual){
+  const meta=document.getElementById('asOfflineMeta');
+  const btn=document.getElementById('asOfflineBtn');
+  if(!meta) return;
+  const local=getLocalOfflineMeta();
+  if(!getUserToken()){
+    if(manual) settingsToast('请先登录');
+    renderLocalOffline();
+    return;
+  }
+  if(manual){ meta.textContent='正在检查服务器更新…'; }
   try{
-    const r=await fetch(API+'/api/app/offline-package/meta',{headers:{'x-user-token':getUserToken()},cache:'no-store',signal:(typeof AbortController!=='undefined'?new AbortController().signal:undefined)});
+    const r=await fetch(API+'/api/app/offline-package/meta',{headers:{'x-user-token':getUserToken()},cache:'no-store'});
     const j=await r.json();
     if(!j||!j.success||!j.data) throw new Error((j&&j.message)||'bad');
     const srv=j.data;
     if(!local){
       meta.textContent='检测到服务器有最新数据（'+srv.count+' 辆），尚未下载';
-      btn.textContent='立即下载';
+      if(btn) btn.textContent='立即下载';
+      if(manual) settingsToast('有最新数据，可点击下载');
       return;
     }
     if(local.version && srv.version && local.version===srv.version){
       meta.textContent='当前数据为最新数据 · '+local.count+' 辆 · 更新于 '+(local.generatedAt||local.savedAt||'');
-      btn.textContent='重新下载';
+      if(btn) btn.textContent='重新下载';
+      if(manual) settingsToast('当前数据为最新数据');
     } else {
       meta.textContent='检测到有最新数据（服务器 '+srv.count+' 辆 · '+srv.generatedAt+'），本地 '+local.count+' 辆';
-      btn.textContent='立即更新';
+      if(btn) btn.textContent='立即更新';
+      if(manual) settingsToast('检测到有最新数据');
     }
   }catch(e){
-    if(!local) meta.textContent='无法连接服务器，请检查网络';
-    // 有本地数据时保留本地信息展示，不覆盖
+    if(manual){
+      settingsToast('检查失败，请检查网络');
+      renderLocalOffline();
+    }
   }
 }
 
@@ -1019,7 +1044,7 @@ async function clearAppCache(){
   }catch(e){ settingsToast('清除失败，请重试'); }
 }
 
-/* 离线包：下载车辆基础信息到本机 */
+/* 离线包：下载车辆基础信息到本机（带进度，手动触发） */
 async function downloadOfflinePackage(){
   const btn=document.getElementById('asOfflineBtn');
   const prog=document.getElementById('asOfflineProg');
@@ -1027,20 +1052,52 @@ async function downloadOfflinePackage(){
   const meta=document.getElementById('asOfflineMeta');
   if(!getUserToken()){ settingsToast('请先登录'); return; }
   btn.disabled=true; btn.textContent='下载中…';
-  prog.classList.add('show'); bar.style.width='15%';
+  prog.classList.add('show'); bar.style.width='0%';
+  if(meta) meta.textContent='正在下载… 0%';
+  const setProgress=(pct, received)=>{
+    if(pct!=null){
+      bar.style.width=pct+'%';
+      if(meta) meta.textContent='正在下载… '+pct+'%';
+    }else{
+      // 拿不到总长度时按已下载大小提示，用滚动条示意
+      bar.style.width='60%';
+      if(meta) meta.textContent='正在下载… '+(Math.max(1, Math.round(received/1024)))+'KB';
+    }
+  };
   try{
     const r=await fetch(API+'/api/app/offline-package',{headers:{'x-user-token':getUserToken()},cache:'no-store'});
-    bar.style.width='70%';
-    const j=await r.json();
-    if(!r.ok || !j.success) throw new Error((j&&j.message)||('HTTP '+r.status));
-    const text=JSON.stringify(j.data);
-    localStorage.setItem(OFFLINE_PKG_KEY,text);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const total=parseInt(r.headers.get('content-length')||'0',10);
+    let text='';
+    if(r.body && typeof r.body.getReader==='function'){
+      const reader=r.body.getReader();
+      let received=0;
+      const chunks=[];
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done) break;
+        if(value){ chunks.push(value); received+=value.length; }
+        const pct=total? Math.min(99, Math.round(received/total*100)) : null;
+        setProgress(pct, received);
+      }
+      const buf=new Uint8Array(received);
+      let off=0;
+      for(const c of chunks){ buf.set(c, off); off+=c.length; }
+      text=new TextDecoder('utf-8').decode(buf);
+    } else {
+      setProgress(null, 0);
+      text=await r.text();
+    }
+    const j=JSON.parse(text);
+    if(!j.success) throw new Error((j&&j.message)||'下载失败');
+    const dataText=JSON.stringify(j.data);
+    localStorage.setItem(OFFLINE_PKG_KEY,dataText);
     localStorage.setItem(OFFLINE_META_KEY,JSON.stringify({
       count:j.data.count||0, generatedAt:j.data.generatedAt||'', version:j.data.version||'',
-      size:text.length, savedAt:new Date().toLocaleString()
+      size:dataText.length, savedAt:new Date().toLocaleString()
     }));
     bar.style.width='100%';
-    const kb=Math.max(1, Math.round(text.length/1024));
+    const kb=Math.max(1, Math.round(dataText.length/1024));
     if(meta) meta.textContent='当前数据为最新数据 · '+(j.data.count||0)+' 辆 · '+kb+'KB · 更新于 '+(j.data.generatedAt||'');
     settingsToast('下载完成，当前数据为最新数据');
   }catch(e){
