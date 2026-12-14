@@ -100,7 +100,10 @@ bash install.sh</pre>
         <div class="about-section-title">Docker 部署</div>
         <div class="clone-tip">
           <p>宿主机不需要预装 Node.js：用 <b>debian:12-slim</b> 起容器，进入容器执行同一份 install.sh，
-          代码、数据库与上传图片都放在宿主机挂载目录里。</p>
+          代码、数据库与上传图片都放在宿主机目录里。整体四步：</p>
+          <p>① 宿主机建目录 <b>/docker/qmlpars</b> → ② 启动容器（映射 7081 端口、挂载该目录）→
+          ③ 进容器装 curl 并执行 install.sh（安装目录、端口直接回车，选择全新使用或导入迁移包，设置管理员密码）→
+          ④ 浏览器访问 <b>http://服务器IP:7081/admin</b>，账号 admin</p>
           <div class="code-tabs" data-tabs="docker">
             <button type="button" class="code-tab active" data-panel="docker-run">docker run</button>
             <button type="button" class="code-tab" data-panel="docker-compose">docker-compose</button>
@@ -144,8 +147,9 @@ apt-get update &amp;&amp; apt-get install -y curl ca-certificates
 wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh &amp;&amp; bash install.sh
 exit</pre>
           </div>
-          <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；代码与数据就在宿主 <b>/docker/qmlpars</b>（无需再建 data 子目录），删容器不丢；
-          宿主 7081 被占用时改映射，例如 <b>9081:7081</b>；容器重启后 command 会自动通过 start.sh 拉起服务。</p>
+          <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；代码与数据就在宿主 <b>/docker/qmlpars</b>（无需再建 data 子目录），删容器不丢。
+          宿主 7081 被占用时改映射，例如 <b>9081:7081</b>，访问地址同步改成 9081；容器重启后 command 会自动通过 start.sh 拉起服务；
+          重启 / 升级 / 看日志：<b>docker compose restart</b>、后台「版本更新」、<b>docker exec -it qmlpars qm</b>。</p>
         </div>
       </div>
 

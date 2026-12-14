@@ -194,15 +194,31 @@ qm              # 控制面板：查看状态 / 日志、重启服务、改端�
 
 ### 5. Docker / docker-compose 部署（从零开始）
 
-适合不想在宿主机装任何运行环境的情况：容器用 `debian:12-slim`，进入容器执行同一份 `install.sh`，代码与数据都放在宿主目录里。
+适合不想在宿主机装任何运行环境的情况：用 `debian:12-slim` 起容器，进容器执行同一份 `install.sh`，
+代码、数据库、上传图片都放在宿主机目录里，删容器不丢数据。容器内没有开机自启机制，服务由 `start.sh` 拉起。
+
+**前置条件**
+
+| 项目 | 要求 |
+| --- | --- |
+| Docker | 宿主机已安装 Docker（`docker -v` 有输出即可），docker-compose 方式需 Docker Compose v2（`docker compose version`） |
+| 端口 | 默认用宿主 `7081` → 容器 `7081`，被占用时改映射（如 `9081:7081`） |
+| 磁盘 | 完整安装约 300MB（Node 运行时 + 依赖），另加你的数据库与上传图片 |
+| 权限 | 执行 `docker` 的用户需在 docker 组或使用 root |
 
 #### 方式 A：docker run
 
-```bash
-# 1) 宿主机建数据目录（代码、数据库、上传图片都会落在这里）
-mkdir -p /docker/qmlpars
+**步骤 1：宿主机建目录**
 
-# 2) 启动容器：映射 7081 端口，并把宿主目录挂到容器内的安装目录
+```bash
+mkdir -p /docker/qmlpars
+```
+
+这个目录就是安装目录：源码、`data/vehicles.db`、`uploads/` 都在里面。
+
+**步骤 2：启动容器**
+
+```bash
 docker run -d --name qmlpars \
   --restart unless-stopped \
   -p 7081:7081 \
@@ -210,20 +226,57 @@ docker run -d --name qmlpars \
   --entrypoint bash \
   docker.1ms.run/library/debian:12-slim \
   -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+```
 
-# 3) 进容器执行一键安装（脚本会自动补 curl、装 Node 22 与依赖、初始化数据库并启动服务）
+| 参数 | 作用 |
+| --- | --- |
+| `-d` | 后台运行 |
+| `--name qmlpars` | 容器名，后面 `docker exec` / `docker restart` 都用它 |
+| `--restart unless-stopped` | 宿主机重启后自动拉起容器 |
+| `-p 7081:7081` | 宿主 7081 → 容器 7081（左边被占用时改左边） |
+| `-v /docker/qmlpars:/wwwroot/qmlpars` | 把宿主目录挂成容器内的安装目录，数据持久化 |
+| `--entrypoint bash ... -lc "..."` | 容器启动时：已装好就先执行 `start.sh` 拉起服务，再 `tail -f /dev/null` 保持容器不退出 |
+
+**步骤 3：进容器做首次安装**
+
+```bash
 docker exec -it qmlpars bash
 apt-get update && apt-get install -y curl ca-certificates
 wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
-exit
 ```
 
-安装完成后浏览器打开 `http://服务器IP:7081/admin`，默认账号 `admin`（密码是安装时设置的）。
-容器重启时会自动执行 `start.sh` 把服务拉起（首次安装前目录为空，则只是保持容器存活）。
+安装向导按提示走：
+
+1. 安装目录直接回车（保持 `/wwwroot/qmlpars`，即挂载进来的宿主目录）
+2. 内部端口直接回车（默认 `7081`，与 `-p` 的容器端口一致即可）
+3. 选择「全新使用」或「导入原数据（迁移包）」：迁移包需先拷到宿主 `/docker/qmlpars` 下
+4. 设置管理员密码（至少 6 位）
+
+脚本会自动补 `curl`、安装 Node.js 22 与 npm 依赖、初始化数据库、写入 `.env`、启动服务，
+最后会做健康检查（访问 `http://127.0.0.1:7081/`），失败会直接报错。
+
+**步骤 4：验证**
+
+```bash
+exit                                   # 退出容器
+docker ps | grep qmlpars               # 状态应为 Up
+curl -I http://127.0.0.1:7081/         # 应返回 HTTP/1.1 200
+```
+
+浏览器打开 `http://服务器IP:7081/admin`，账号 `admin`，密码是第 3 步设置的。
+
+**步骤 5：以后重启 / 升级 / 看日志**
+
+```bash
+docker restart qmlpars                       # 重启容器（启动时自动执行 start.sh 拉起服务）
+docker exec -it qmlpars qm                   # 控制面板：状态 / 日志 / 重启服务 / 改端口 / 改密码
+```
+
+升级不用进容器：后台「版本更新」→ 检查更新 → 立即升级，升级完成后服务自动重启。
 
 #### 方式 B：docker-compose（推荐，项目名 qmlpars）
 
-宿主机先新建目录 `/docker/qmlpars`，并在其中创建 `docker-compose.yml`：
+**步骤 1：建目录并写 compose 文件**
 
 ```bash
 mkdir -p /docker/qmlpars
@@ -244,23 +297,56 @@ services:
 EOF
 ```
 
-然后启动容器并做首次安装：
+- `name: qmlpars` 是 compose 项目名，`docker compose` 在该目录下执行即可识别
+- `./:/wwwroot/qmlpars` 表示把 compose 文件所在目录整个挂进容器，所以这里不需要再建 `data/` 子目录
+- 端口/目录不同就改 `ports` 和 `volumes`
+
+**步骤 2：启动容器**
 
 ```bash
 cd /docker/qmlpars
-docker compose up -d          # 启动容器
-docker exec -it qmlpars bash  # 进容器做首次安装
+docker compose up -d
+docker compose ps          # 状态应为 running
+```
+
+**步骤 3：进容器做首次安装**
+
+```bash
+docker exec -it qmlpars bash
 apt-get update && apt-get install -y curl ca-certificates
 wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh && bash install.sh
 exit
 ```
 
-- 首次安装完成后服务已在容器内运行；之后再执行 `docker compose restart`，`command` 会自动调用 `start.sh` 把服务拉起来。
-- 代码、数据库、上传图片和 `docker-compose.yml` 都在宿主机 `/docker/qmlpars` 里（数据库 `data/vehicles.db`、上传图片 `uploads/`），删容器不会丢数据；重新安装清空目录时脚本会自动保留 `docker-compose.yml`。
-- 宿主 7081 被占用时改映射即可，例如 `- "9081:7081"`（容器内端口保持 7081），访问换成 `http://服务器IP:9081/admin`。
-- 升级直接在后台「版本更新」点「立即升级」：无需容器内有 git，会下载源码包覆盖代码并保留 `data/`、`uploads/`、`.env`，随后服务自动重启。
-- 自检：`docker ps` 看到 `qmlpars` 为 `Up`，`curl -I http://127.0.0.1:7081/` 返回 200 即正常；日志用 `docker exec -it qmlpars qm` 打开控制面板查看。
-- 需要在宿主机用域名/HTTPS 访问时，按上节的方式把 nginx 反代到 `http://127.0.0.1:7081`。
+向导步骤与方式 A 的步骤 3 完全一致（安装目录回车、端口回车、选全新或迁移、设密码）。
+
+**步骤 4：验证**
+
+```bash
+curl -I http://127.0.0.1:7081/     # 200 即正常
+```
+
+浏览器访问 `http://服务器IP:7081/admin`。
+
+**步骤 5：日常运维**
+
+```bash
+cd /docker/qmlpars
+docker compose restart      # 重启（command 会自动 start.sh 拉起服务）
+docker compose down         # 停止并删除容器（宿主目录里的代码和数据不受影响）
+docker compose up -d        # 重新启动
+docker exec -it qmlpars qm  # 控制面板：状态 / 日志 / 重启服务
+```
+
+#### Docker 部署说明与注意事项
+
+- **数据在哪**：`/docker/qmlpars/data/vehicles.db`（数据库）、`/docker/qmlpars/uploads/`（上传图片）、`/docker/qmlpars/.env`（端口与密钥）
+- **备份与迁移**：后台「备份恢复」导出 `.bin`（仅数据）或 `.zip`（数据 + 图片）迁移包；换机器时把 zip 放到新宿主安装目录，安装向导选「导入原数据」即可
+- **重装/升级不会丢数据**：清空目录时脚本会保留 `.env`、`data/`、`uploads/`、`docker-compose.yml`
+- **端口冲突**：改 `-p 9081:7081` 或 compose 的 `"9081:7081"`，访问改用 `http://服务器IP:9081/admin`；后台「系统设置」里的系统地址也要填对应端口
+- **域名 / HTTPS**：在宿主机用 nginx 反代到 `http://127.0.0.1:7081`，并透传 `Host`、`X-Forwarded-Proto`、`X-Forwarded-Host`；证书在宿主机配置
+- **容器时区**：如需与服务器时间一致，可加 `-e TZ=Asia/Shanghai`（compose 里加在 `environment` 下）
+- **不要用 `docker compose down -v`**：数据在宿主目录里不受影响，但容器内临时状态会被清掉，重启后需要 `start.sh` 重新拉起
 
 ---
 
