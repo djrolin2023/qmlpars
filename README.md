@@ -23,7 +23,7 @@
 - **OCR 识别**：百度 / 腾讯车牌识别 API（后台可配置，支持双引擎）
 - **前端**：原生 HTML/CSS/JS，无构建步骤
 - **APP 打包**：Capacitor + Android（Gradle 构建，自动生成图标与启动图）
-- **进程管理**：systemd 环境由 `install.sh` 自动注册 `qmlpars.service`（开机自启、崩溃自拉起）；容器等非 systemd 环境使用 `start.sh` + PM2
+- **进程管理**：`install.sh` 自动完成服务注册与守护（开机自启、异常自动拉起），也可用 `bash start.sh` 手动启动
 
 ---
 
@@ -54,7 +54,7 @@
 ├── android-app/          # Capacitor 安卓工程（打包产物目录）
 ├── data/                 # SQLite 数据库与上传图片（运行时生成）
 ├── install.sh            # 部署初始化脚本
-└── start.sh              # 以干净环境启动服务（PM2）
+└── start.sh              # 启动 / 重启服务（干净环境）
 ```
 
 ---
@@ -96,7 +96,7 @@ GitHub 地址（GitHub 访问正常时用）：`https://raw.githubusercontent.co
 - `git` 只在源码包下载失败、需要 clone 回退时才安装，全新系统不必先等它装完
 - Debian 12 / Ubuntu 的软件源自动换成国内镜像（清华 / 阿里云），换源失败自动回退官方源
 - 自动安装 Node.js ≥ 22.5（NodeSource 源失败时回退下载官方二进制包）
-- 自动安装 npm 依赖（失败自动补装 g++ / make / python3 / libvips 后重试）、PM2
+- 自动安装 npm 依赖（失败自动补装 g++ / make / python3 / libvips 后重试）并配置服务守护
 - 安装目录是挂载点（Docker bind mount 等）时只清空内容，不会报 `Device or resource busy`
 - 结束前自动做健康检查（访问 `http://127.0.0.1:端口/`），服务没起来会直接报错并给出排查命令，不会“假成功”
 - 非 root 执行、端口被占用、Node 版本过低等情况会给出明确中文提示
@@ -124,15 +124,13 @@ GitHub 地址（GitHub 访问正常时用）：`https://raw.githubusercontent.co
 bash start.sh
 ```
 
-`start.sh` 会以干净环境（`unset LD_LIBRARY_PATH`）启动 PM2 进程，避免系统库污染导致 Node 崩溃。服务默认监听 **7081** 端口；如需域名访问 80/443，请按上节配置反向代理。
+`start.sh` 会以干净环境（`unset LD_LIBRARY_PATH`）启动服务，避免系统库污染导致 Node 崩溃。服务默认监听 **7081** 端口；如需域名访问 80/443，请按上节配置反向代理。
 
 常用命令：
 
 ```bash
-pm2 status          # 查看进程
-pm2 logs qmlpars      # 查看日志
-pm2 reload qmlpars    # 热重启（改后端代码后）
-pm2 restart qmlpars   # 完全重启
+bash start.sh   # 启动服务（已在运行则跳过）
+qm              # 控制面板：查看状态 / 日志、重启服务、改端口、改密码
 ```
 
 > 注意：本环境若直接执行 `node index.js` 可能因 `LD_LIBRARY_PATH` 指向错误 `libstdc++` 而报
@@ -148,7 +146,7 @@ pm2 restart qmlpars   # 完全重启
    ss -ltnp | grep 7081
    ```
 
-2. 把项目上传到最终安装目录，例如 `/www/wwwroot/qmlpars` 或 `/opt/qmlpars`，并进入该目录执行：
+2. 把项目上传到最终安装目录，例如 `/www/wwwroot/qmlpars` 或 `/docker/qmlpars`，并进入该目录执行：
 
    ```bash
    cd /www/wwwroot/qmlpars
@@ -191,13 +189,13 @@ pm2 restart qmlpars   # 完全重启
 
 ```bash
 # 1) 宿主机建数据目录（代码、数据库、上传图片都会落在这里）
-mkdir -p /opt/qmlpars
+mkdir -p /docker/qmlpars
 
 # 2) 启动容器：映射 7081 端口，并把宿主目录挂到容器内的安装目录
 docker run -d --name qmlpars \
   --restart unless-stopped \
   -p 7081:7081 \
-  -v /opt/qmlpars:/wwwroot/qmlpars \
+  -v /docker/qmlpars:/wwwroot/qmlpars \
   --entrypoint bash \
   docker.1ms.run/library/debian:12-slim \
   -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
@@ -214,11 +212,13 @@ exit
 
 #### 方式 B：docker-compose（推荐，项目名 qmlpars）
 
-宿主机新建 `/opt/qmlpars/docker-compose.yml`：
+宿主机先新建目录 `/docker/qmlpars`，并在其中创建 `docker-compose.yml`：
 
-```yaml
+```bash
+mkdir -p /docker/qmlpars
+cd /docker/qmlpars
+cat > docker-compose.yml <<'EOF'
 name: qmlpars
-
 services:
   qmlpars:
     image: docker.1ms.run/library/debian:12-slim
@@ -228,14 +228,15 @@ services:
       - "7081:7081"
     volumes:
       - ./data:/wwwroot/qmlpars
-    # 容器内没有 systemd：已装好就直接用 start.sh（PM2）拉起服务，然后保持容器不退出
+    # 已装好就先执行 start.sh 拉起服务，然后保持容器不退出
     command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
+EOF
 ```
 
-然后：
+然后启动容器并做首次安装：
 
 ```bash
-cd /opt/qmlpars
+cd /docker/qmlpars
 docker compose up -d          # 启动容器
 docker exec -it qmlpars bash  # 进容器做首次安装
 apt-get update && apt-get install -y curl ca-certificates
@@ -244,10 +245,10 @@ exit
 ```
 
 - 首次安装完成后服务已在容器内运行；之后再执行 `docker compose restart`，`command` 会自动调用 `start.sh` 把服务拉起来。
-- 数据目录是宿主机的 `/opt/qmlpars/data`（数据库 `data/vehicles.db`、上传图片 `uploads/`），删容器不会丢数据。
+- 数据目录是宿主机的 `/docker/qmlpars/data`（数据库 `data/vehicles.db`、上传图片 `uploads/`），删容器不会丢数据。
 - 宿主 7081 被占用时改映射即可，例如 `- "9081:7081"`（容器内端口保持 7081），访问换成 `http://服务器IP:9081/admin`。
-- 升级直接在后台「版本更新」点「立即升级」：无需容器内有 git，会下载源码包覆盖代码并保留 `data/`、`uploads/`、`.env`，PM2 自动重启。
-- 自检：`docker ps` 看到 `qmlpars` 为 `Up`，`curl -I http://127.0.0.1:7081/` 返回 200 即正常；日志用 `docker exec qmlpars bash -lc 'pm2 logs qmlpars --lines 50'`。
+- 升级直接在后台「版本更新」点「立即升级」：无需容器内有 git，会下载源码包覆盖代码并保留 `data/`、`uploads/`、`.env`，随后服务自动重启。
+- 自检：`docker ps` 看到 `qmlpars` 为 `Up`，`curl -I http://127.0.0.1:7081/` 返回 200 即正常；日志用 `docker exec -it qmlpars qm` 打开控制面板查看。
 - 需要在宿主机用域名/HTTPS 访问时，按上节的方式把 nginx 反代到 `http://127.0.0.1:7081`。
 
 ---
@@ -364,14 +365,14 @@ exit
 | `GLIBCXX_3.4.xx not found`，或 `node index.js` 直接崩溃 | `LD_LIBRARY_PATH` 指向了错误的 libstdc++ | 用 `bash start.sh` 启动，或 `env -u LD_LIBRARY_PATH node index.js` |
 | `Error: listen EADDRINUSE`，或安装完成但页面打不开 | 端口被占用 | `ss -ltnp \| grep 7081` 查占用进程，重装时换一个端口 |
 | `npm install` 失败 / `sharp` 安装报错 | 网络超时或缺少编译工具 | 脚本会自动补装 g++ / make / python3 / libvips 并重试 3 次；仍失败可手动 `npm install --registry=https://registry.npmmirror.com` |
-| `!! 后端未能在 http://127.0.0.1:7081/ 响应` | 服务没有真正启动 | `journalctl -u qmlpars -n 50`（systemd）或 `pm2 logs qmlpars`（容器环境）查看日志 |
+| `!! 后端未能在 http://127.0.0.1:7081/ 响应` | 服务没有真正启动 | 执行 `qm` → 查看服务日志（或后台「系统日志」）定位原因 |
 | 迁移包导入提示密码错误 | 输入密码与打包时不一致 | `QMLPARS_BACKUP_PASSWORD=你的密码 bash install.sh` 重跑 |
 | 提示“无法自动安装 Node.js” | 系统里没有 apt / dnf / yum 等包管理器 | 手动安装 Node.js ≥ 22.5 后重跑安装脚本 |
 | 点「检查更新」没反应，或一直显示已是最新版本 | 旧版升级依赖 git 仓库与 SSH 密钥，源码包安装没有 `.git` | 用最新代码（1.1.46+）：无 `.git` 时按远端 `version.json` 判断版本，并下载源码包覆盖升级 |
-| 容器里没有 systemd，服务怎么守护 | 容器环境无 systemctl | 脚本自动退化为 PM2 + `start.sh`；容器重启后执行 `bash start.sh` 或配置 restart 策略 |
+| 容器重启后服务没起来 | 容器内没有开机自启机制 | compose 的 `command` 会自动执行 `start.sh`；手工创建的容器进容器执行 `bash /wwwroot/qmlpars/start.sh` |
 
 **Q：修改后端代码后页面没变化？**
-后端需热重启：`pm2 reload qmlpars`。前端静态文件（html/js/css）保存即生效，无需重启。
+后端需重启：`qm` → 重启服务（或重新执行 `bash start.sh`）。前端静态文件（html/js/css）保存即生效，无需重启。
 
 **Q：语音播报没声音？**
 识别端语音文件位于 `static/sound/`（`Success.mp3` / `failure.mp3` / `noresult.mp3`），由 `common.js` 通过 `/static/sound/...` 加载，请确保这些文件存在且可通过网络访问。

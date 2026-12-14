@@ -88,10 +88,10 @@ wget -O install.sh https://raw.githubusercontent.com/djrolin2023/qmlpars/main/in
         <div class="clone-tip">
           <p>宿主机不需要预装 Node.js：用 <b>debian:12-slim</b> 起容器，进入容器执行同一份 install.sh，
           代码、数据库与上传图片都放在宿主机挂载目录里。</p>
-          <pre class="clone-cmd"># 1) 启动容器（宿主 /opt/qmlpars 挂到容器安装目录）
-mkdir -p /opt/qmlpars
+          <pre class="clone-cmd"># 1) 启动容器（宿主 /docker/qmlpars 挂到容器安装目录）
+mkdir -p /docker/qmlpars
 docker run -d --name qmlpars --restart unless-stopped \
-  -p 7081:7081 -v /opt/qmlpars:/wwwroot/qmlpars \
+  -p 7081:7081 -v /docker/qmlpars:/wwwroot/qmlpars \
   --entrypoint bash docker.1ms.run/library/debian:12-slim \
   -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"
 
@@ -100,7 +100,7 @@ docker exec -it qmlpars bash
 apt-get update &amp;&amp; apt-get install -y curl ca-certificates
 wget -O install.sh https://gitee.com/dj_rolin/qmlpars/raw/main/install.sh &amp;&amp; bash install.sh
 exit</pre>
-          <p>docker-compose 方式（项目名 qmlpars，文件放 /opt/qmlpars/docker-compose.yml）：</p>
+          <p>docker-compose 方式（项目名 qmlpars，先建目录 <b>/docker/qmlpars</b>，文件放 /docker/qmlpars/docker-compose.yml）：</p>
           <pre class="clone-cmd">name: qmlpars
 services:
   qmlpars:
@@ -111,7 +111,7 @@ services:
       - "7081:7081"
     volumes:
       - ./data:/wwwroot/qmlpars
-    # 容器内没有 systemd：已装好就先拉起服务（PM2），再保持容器不退出
+    # 已装好就先执行 start.sh 拉起服务，再保持容器不退出
     command: bash -lc "if [ -f /wwwroot/qmlpars/start.sh ]; then bash /wwwroot/qmlpars/start.sh; fi; tail -f /dev/null"</pre>
           <p><b>docker compose up -d</b> 后进容器执行 install.sh 即可；数据在宿主 <b>./data</b>，删容器不丢；
           宿主 7081 被占用时改映射，例如 <b>9081:7081</b>；容器重启后 command 会自动通过 start.sh 拉起服务。</p>
@@ -128,9 +128,9 @@ services:
           <div class="about-feat"><b>Permission denied</b><span>非 root 执行。请用 sudo bash install.sh，脚本会检测并提示。</span></div>
           <div class="about-feat"><b>No such built-in module: node:sqlite</b><span>Node.js 低于 22.5。安装 Node 22 后重跑；脚本会先试 NodeSource，失败自动回退官方二进制包。</span></div>
           <div class="about-feat"><b>GLIBCXX_3.4.xx not found</b><span>LD_LIBRARY_PATH 指向错误的 libstdc++。用 bash start.sh 启动，或 env -u LD_LIBRARY_PATH node index.js。</span></div>
-          <div class="about-feat"><b>EADDRINUSE / 安装完页面打不开</b><span>端口被占用。ss -ltnp 查占用进程（默认 7081），重装时换端口；服务日志用 journalctl -u qmlpars -n 50 或 pm2 logs qmlpars 查看。</span></div>
+          <div class="about-feat"><b>EADDRINUSE / 安装完页面打不开</b><span>端口被占用。ss -ltnp 查占用进程（默认 7081），重装时换端口；服务日志在 qm 控制面板 → 查看服务日志（或后台「系统日志」）。</span></div>
           <div class="about-feat"><b>npm install 失败 / sharp 报错</b><span>网络超时或缺少编译工具。脚本会自动补装 g++/make/python3/libvips 并重试 3 次。</span></div>
-          <div class="about-feat"><b>后端未能在 127.0.0.1:端口 响应</b><span>服务没真正启动。按提示查看 systemd 或 PM2 日志，常见原因是端口占用或依赖不完整。</span></div>
+          <div class="about-feat"><b>后端未能在 127.0.0.1:端口 响应</b><span>服务没真正启动。用 qm 控制面板 → 查看服务日志定位，常见原因是端口占用或依赖不完整。</span></div>
           <div class="about-feat"><b>迁移包导入密码错误</b><span>输入密码与打包时不一致。用 QMLPARS_BACKUP_PASSWORD=你的密码 bash install.sh 重跑。</span></div>
           <div class="about-feat"><b>提示“无法自动安装 Node.js”</b><span>系统里没有 apt / dnf / yum 等包管理器。手动安装 Node.js ≥ 22.5 后重跑安装脚本。</span></div>
           <div class="about-feat"><b>检查更新没反应 / 显示已是最新</b><span>旧版升级依赖 git 仓库与 SSH 密钥，源码包安装（无 .git）会误判。最新代码改为按远端 version.json 判断并下载源码包覆盖升级。</span></div>
