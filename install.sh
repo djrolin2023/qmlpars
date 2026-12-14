@@ -36,6 +36,18 @@ safe_rm_home() {
       # "Device or resource busy"：此时保留目录本身，只清空里面的内容
       if awk -v p="$d" '$2==p{found=1} END{exit !found}' /proc/mounts 2>/dev/null; then
         echo "==> $d 是挂载点，保留目录自身，仅清空内容"
+        # 迁移包若放在安装目录里，清空前先搬到 /tmp，避免刚放进去就被删掉
+        if [ -n "${MIGRATE_ZIP:-}" ] && [ -f "$MIGRATE_ZIP" ]; then
+          case "$MIGRATE_ZIP" in
+            "$d"/*)
+              local keep="/tmp/qmlpars-migrate-keep-$$.zip"
+              if cp -f "$MIGRATE_ZIP" "$keep" 2>/dev/null; then
+                MIGRATE_ZIP="$keep"
+                echo "==> 迁移包位于安装目录内，已临时移到 $keep 以免被清空"
+              fi
+              ;;
+          esac
+        fi
         find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
       else
         rm -rf "$d"
